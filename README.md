@@ -75,15 +75,19 @@ Run the full test suite:
 uv run pytest -v
 ```
 
-The suite includes end-to-end bad-input and small-cell suppression tests (`T1-T5`), and every `clinical run` writes an aggregate-only verification summary to `output/run_report.md`.
+The suite includes the end-to-end `T1-T5` bad-input and suppression tests (`uv run pytest tests/test_phase4.py -k "bad_input" -v`), and every `clinical run` writes an aggregate-only verification summary to `output/run_report.md`.
 
-Example bad-input requests against `POST /query/count` and their expected responses:
+Concrete `T1-T5` pipeline and API responses:
 
-| Bad Input | Request | Expected Response |
+| Case | Input | Expected Outcome |
 |---|---|---|
-| SQL injection in operator | `{"lab": {"code": "4548-4", "operator": "> 0 OR 1=1", "value": 5.7}}` | `422` `{"error": "validation_error", "message": "Invalid request payload.", "fields": ["body.lab.operator"]}` (raw input not echoed) |
-| Unknown extra field | `{"diagnosis_code": "44054006", "extra_field": "SECRET_XYZ"}` | `422` `{"error": "validation_error", "message": "Invalid request payload.", "fields": ["body.extra_field"]}` |
-| Small cohort (`< 10` patients) | `{"lab": {"code": "4548-4", "operator": ">", "value": 99.0}}` | `200` `{"suppressed": true, "patient_count": null, "reason": "Count withheld to protect patient privacy."}` |
+| `T1` (`mmol/mol` conversion) | HbA1c `48 mmol/mol` | Converted via `U1_HBA1C_CONVERTED` (`NORMALIZED`) to `~6.543%` and counted in `> 5.7%` |
+| `T2` (Wrong lab unit) | HbA1c `120 mg/dL` | Quarantined via `U1_HBA1C_BAD_UNIT` (`QUARANTINE`) and recorded in `audit` |
+| `T3` (Impossible date) | Condition `START=2025-02-30` | Quarantined via `V4_INVALID_DATE` (`QUARANTINE`) |
+| `T4` (Orphan patient) | Condition `PATIENT=P_UNKNOWN_999` | Quarantined via `V3_ORPHAN_PATIENT` (`QUARANTINE`) |
+| `T5` (Small cohort `0` or `1`) | `{"lab": {"code": "4548-4", "operator": ">", "value": 99.0}}` | `200` `{"suppressed": true, "patient_count": null, "reason": "Count withheld to protect patient privacy."}` |
+| API operator injection | `{"lab": {"code": "4548-4", "operator": "> 0 OR 1=1", "value": 5.7}}` | `422` `{"error": "validation_error", "message": "Invalid request payload.", "fields": ["body.lab.operator"]}` |
+| API unknown extra field | `{"diagnosis_code": "44054006", "extra_field": "SECRET_XYZ"}` | `422` `{"error": "validation_error", "message": "Invalid request payload.", "fields": ["body.extra_field"]}` |
 
 ## Documentation
 

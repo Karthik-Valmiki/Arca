@@ -408,17 +408,20 @@ def run_report_pii_scan(
     con: duckdb.DuckDBPyConnection,
     report_tmp_path: Path,
 ) -> int:
-    """Check word-boundary matches in data-derived report strings (e.g., input folder name)."""
+    """Scan full report for high-signal PII and data-derived fields for names/birthplace."""
     report_text = report_tmp_path.read_text(encoding="utf-8")
+    report_lower = report_text.lower()
     data_strings = re.findall(
         r"^- \*\*Input Folder\*\*: `([^`]+)`$",
         report_text,
         flags=re.MULTILINE,
     )
-    scan_text = "\n".join(data_strings)
-    if not scan_text:
-        return 0
-    scan_lower = scan_text.lower()
+    data_text = "\n".join(data_strings)
+    data_lower = data_text.lower()
+
+    full_report_cats = frozenset(
+        {"Id", "SSN", "DRIVERS", "PASSPORT", "COMBINED_NAME", "ADDRESS", "ZIP"}
+    )
 
     pii_rows = con.execute(
         """
@@ -435,13 +438,19 @@ def run_report_pii_scan(
 
     hits_by_cat: dict[str, int] = {}
     for category, val in pii_rows:
+        if category in full_report_cats:
+            target_text, target_lower = report_text, report_lower
+        else:
+            if not data_text:
+                continue
+            target_text, target_lower = data_text, data_lower
+
         val_lower = val.lower()
         words = re.findall(r"\w+", val_lower)
-        # Sound pre-filter: if any alphanumeric token in val isn't in scan_lower, regex cannot match.
-        if words and not all(w in scan_lower for w in words):
+        if words and not all(w in target_lower for w in words):
             continue
         pattern = re.compile(rf"(?<!\w){re.escape(val)}(?!\w)", re.IGNORECASE)
-        matches = len(pattern.findall(scan_text))
+        matches = len(pattern.findall(target_text))
         if matches > 0:
             hits_by_cat[category] = hits_by_cat.get(category, 0) + matches
 
@@ -463,7 +472,7 @@ def collect_binary_scan_samples(
         WITH distinct_pii AS (
             SELECT DISTINCT category, val
             FROM _s5_raw_pii
-            WHERE category IN ('Id', 'SSN', 'DRIVERS', 'PASSPORT', 'ADDRESS')
+            WHERE category IN ('Id', 'SSN', 'DRIVERS', 'PASSPORT', 'ADDRESS', 'FIRST', 'LAST')
               AND LENGTH(val) >= 6
         ),
         ranked AS (
