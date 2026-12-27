@@ -114,28 +114,6 @@ def run(
         raise typer.Exit(code=1)
 
 
-def _mask_funnel_for_output(payload: dict[str, object]) -> dict[str, object]:
-    """Mask cohort counts < SUPPRESSION_THRESHOLD and 1-9 V7 diffs in CLI JSON output."""
-    masked_label = f"<{SUPPRESSION_THRESHOLD}"
-    cf_raw = payload.get("cohort_funnel")
-    for key in ("cohort_funnel", "clean_cohort_funnel", "v7_sensitivity"):
-        section = payload.get(key)
-        if not isinstance(section, dict):
-            continue
-        for step_key, val in list(section.items()):
-            if (
-                key == "v7_sensitivity"
-                and isinstance(cf_raw, dict)
-                and isinstance(cf_raw.get(step_key), int)
-                and isinstance(val, int)
-                and 0 < abs(int(cf_raw[step_key]) - val) < SUPPRESSION_THRESHOLD
-            ):
-                section[step_key] = "Withheld"
-            elif isinstance(val, int) and val < SUPPRESSION_THRESHOLD:
-                section[step_key] = masked_label
-    return payload
-
-
 @app.command()
 def serve(
     db: Path = typer.Option(

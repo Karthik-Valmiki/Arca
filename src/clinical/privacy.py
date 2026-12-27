@@ -427,6 +427,8 @@ def build_clean_staging_db(
         "_s4_tok_payer",
         "_s4_patient_shifts",
         "_s4_patient_births",
+        "_s4_cond_desc_allow",
+        "_s4_obs_desc_allow",
     ):
         con.execute(f"DROP TABLE IF EXISTS {tmp_tbl}")
 

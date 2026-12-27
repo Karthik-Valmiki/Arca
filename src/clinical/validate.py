@@ -389,9 +389,10 @@ def validate_observations(
     """Validate raw_observations (V1, V3, V4, V5, V8 quarantine; V7a flag)."""
     as_of_literal = quote_literal(as_of_date.isoformat())
     date_parsed = _parse_date('r."DATE"')
+    value_col = 'r."VALUE"'
     numeric_invalid = (
         "LOWER(TRIM(r.\"TYPE\")) = 'numeric' AND ("
-        f"{_is_blank('r.\"VALUE\"')} "
+        f"{_is_blank(value_col)} "
         "OR TRY_CAST(r.\"VALUE\" AS DOUBLE) IS NULL "
         "OR NOT isfinite(TRY_CAST(r.\"VALUE\" AS DOUBLE))"
         ")"

@@ -770,12 +770,44 @@ def test_f4_binary_scan_samples_all_five_categories() -> None:
         for cat, _ in samples:
             counts[cat] = counts.get(cat, 0) + 1
 
-        for expected_cat in ("Id", "SSN", "DRIVERS", "PASSPORT", "ADDRESS"):
+        for expected_cat in ("Id", "SSN", "DRIVERS", "PASSPORT", "ADDRESS", "FIRST", "LAST"):
             assert counts.get(expected_cat, 0) == 50
-        assert "FIRST" not in counts
-        assert "LAST" not in counts
     finally:
         con.close()
+
+
+def test_cohort_invariance_error_masks_under_10(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Trigger cohort_invariance_ok=False and verify VerificationError masks <10 counts (no NameError)."""
+    from clinical.normalize import CohortFunnel
+    from clinical.verify import VerificationError
+
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+    patients = [_patient(f"P{i:03d}", birthdate="1980-01-01") for i in range(1, 5)]
+    _write_all(
+        data_dir,
+        patients,
+        [_condition(f"P{i:03d}") for i in range(1, 5)],
+        [_medication(f"P{i:03d}") for i in range(1, 5)],
+        [_observation(f"P{i:03d}") for i in range(1, 5)],
+    )
+
+    monkeypatch.setattr(
+        "clinical.pipeline.compute_clean_cohort_funnel",
+        lambda _con: CohortFunnel(
+            step1_diabetes_patients=99,
+            step2_with_metformin=99,
+            step3_adult_at_first_metformin=99,
+            step4_hba1c_gt_5_7_after_first_metformin=99,
+        ),
+    )
+
+    with pytest.raises(VerificationError, match="Cohort invariance failed") as exc_info:
+        run_pipeline(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
+    assert "<10" in str(exc_info.value)
 
 
 def test_f6_three_cohort_copies_agree(tmp_path: Path) -> None:
