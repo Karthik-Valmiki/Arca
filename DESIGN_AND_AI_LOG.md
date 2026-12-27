@@ -21,12 +21,12 @@ A single `< 10` suppression threshold cannot stop an attacker from running `coun
 ## 3. Limits & What Was Left Out
 
 - **CSV EOF unclosed quotes**: Per RFC 4180, an unclosed `"` at EOF swallows trailing lines into one rejected record; mid-line quote errors reject only the affected line.
-- **Unit anomalies**: Globulin `10834-0` contains 12,773 source `g/L` rows on a `2.0-3.5` clinical `g/dL` scale alongside 10 `g/dL` rows (`2.4-4.0`). We preserved strict `g/dL * 10 -> g/L` math and surfaced `U3_GLOBULIN_SCALE_SUSPECT` instead of guessing a relabel. For eGFR `33914-3`, `mL/min` is relabeled 1:1 to `mL/min/{1.73_m2}` (`U4_EGFR_RELABELED`) assuming BSA-indexed values.
+- **Unit anomalies**: Globulin `10834-0` canonical unit is `g/dL`: source `g/L` rows `< 10` are relabeled 1:1 to `g/dL` (`U3_GLOBULIN_RELABELED`), and `g/L` rows `>= 10` are divided by `10` (`U3_GLOBULIN_CONVERTED`). For eGFR `33914-3`, `mL/min` is relabeled 1:1 to `mL/min/{1.73_m2}` (`U4_EGFR_RELABELED`) assuming BSA-indexed values.
 - **Scaling & omissions**: DuckDB is single-writer (swap to PostgreSQL/ClickHouse for live streaming or >50-100 GB). Demographics/geo columns are dropped by default (1-line toggle in `config.py`). A static HTML search page and Swagger UI replace a full SPA; auth, timing-side-channel padding, and differential privacy noise are out of scope.
 
 ## 4. AI Usage Log (Summary)
 
 AI assisted with architecture review, DuckDB SQL/Python scaffolding, and pytest case design. Key defects caught and resolved via testing and inspection:
 - **DuckDB 2.0.1 quirks (Phase 1)**: `preserve_insertion_order` fails as a `read_csv` argument (`Binder Error`), requiring connection `SET`; `auto_detect` crashes on tiny high-error CSVs, requiring explicit `VARCHAR` schema maps; `error_type` is an `ENUM` requiring `CAST(... AS VARCHAR)`.
-- **Clinical & privacy logic (Phases 2-3)**: Caught that dropping raw tables in `staging.duckdb` can leave PII bytes on disk (`clean.duckdb.tmp` + 4 MB binary scan replaced it), `age_at_event` must be computed before date shifting on leap-year birthdays, DuckDB lacks built-in `hmac()`, and Globulin `10834-0` needed `U3_GLOBULIN_SCALE_SUSPECT` rather than silent relabeling.
+- **Clinical & privacy logic (Phases 2-3)**: Caught that dropping raw tables in `staging.duckdb` can leave PII bytes on disk (`clean.duckdb.tmp` + 4 MB binary scan replaced it), `age_at_event` must be computed before date shifting on leap-year birthdays, DuckDB lacks built-in `hmac()`, and Globulin `10834-0` needed `g/dL` canonicalization (`U3_GLOBULIN_RELABELED` for `g/L < 10`, `U3_GLOBULIN_CONVERTED` for `g/L >= 10`).
 - **API & UI serving (Phase 4)**: Verified `enable_external_access=false` propagates to per-request cursors on `read_only=True` connections with plain `def` threadpool handlers (`httpx` + `TestClient`), and stripped internal engineering terms from Swagger UI, CLI help, and the data-driven `/` search page.

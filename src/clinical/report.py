@@ -37,9 +37,9 @@ _RULE_DESCRIPTIONS: dict[str, str] = {
     "U1_HBA1C_BAD_UNIT": "HbA1c (4548-4) row non-numeric or missing valid unit (% or mmol/mol).",
     "U2_UNIT_RELABELED": "Relabeled liver enzyme unit from [iU]/L to U/L (1:1).",
     "U2_LIVER_BAD_UNIT": "Unexpected or blank unit for liver enzyme (6768-6, 1742-6, 1920-8).",
-    "U3_GLOBULIN_CONVERTED": "Converted Globulin (10834-0) from g/dL to g/L (x 10.0).",
+    "U3_GLOBULIN_CONVERTED": "Converted Globulin (10834-0) >= 10 from g/L to g/dL (/ 10.0).",
+    "U3_GLOBULIN_RELABELED": "Relabeled Globulin (10834-0) < 10 from g/L to g/dL (1:1).",
     "U3_GLOBULIN_BAD_UNIT": "Unexpected or blank unit for Globulin (10834-0).",
-    "U3_GLOBULIN_SCALE_SUSPECT": "Globulin g/L value outside plausible 10-60 g/L range; possible source unit-label bug.",
     "U4_EGFR_RELABELED": "Relabeled eGFR (33914-3) from mL/min to mL/min/{1.73_m2} (1:1).",
     "U4_EGFR_BAD_UNIT": "Unexpected or blank unit for eGFR (33914-3).",
     "U5_NON_MODAL_UNIT": "Numeric observation with non-modal unit quarantined post-N2.",
@@ -154,9 +154,9 @@ def render_run_report(summary: RunSummary) -> str:
             f"| Globulin (`10834-0`) Min Value | {_fmt_num(g.before_min)} | {_fmt_num(g.after_min)} (`{g.after_unit or 'N/A'}`) |",
             f"| Globulin (`10834-0`) Max Value | {_fmt_num(g.before_max)} | {_fmt_num(g.after_max)} (`{g.after_unit or 'N/A'}`) |",
             "",
-            "> **Globulin (`10834-0`) `U3` Scale Note**: The source dataset's 12,773 `g/L` rows sit at "
-            "2.0-3.5 (matching `g/dL` clinically) while the 10 `g/dL` rows sit at 2.4-4.0, so strict "
-            "`g/dL * 10 -> g/L` conversion surfaces them via `U3_GLOBULIN_SCALE_SUSPECT` instead of silently guessing a relabel.",
+            "> **Globulin (`10834-0`) `U3` Scale Note**: Canonical unit is `g/dL`. Source `g/L` "
+            "values `< 10` are relabeled 1:1 to `g/dL` (`U3_GLOBULIN_RELABELED`), and `g/L` values "
+            "`>= 10` are divided by 10 to `g/dL` (`U3_GLOBULIN_CONVERTED`).",
             "",
             "> **eGFR (`33914-3`) `U4` Assumption**: Rows labeled `mL/min` are relabeled 1:1 to "
             "`mL/min/{1.73_m2}` and flagged `U4_EGFR_RELABELED` (`FLAG_KEPT`) rather than numerically "
