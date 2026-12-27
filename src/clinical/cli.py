@@ -55,7 +55,7 @@ def run(
     out: Path = typer.Option(
         DEFAULT_OUT_DIR,
         "--out",
-        help="Output directory for clean.duckdb and run_report.md (defaults to ./output).",
+        help="Output directory for the prepared database and run report (defaults to ./output).",
     ),
     as_of: Optional[str] = typer.Option(
         None,
@@ -65,7 +65,7 @@ def run(
     secret_file: Optional[Path] = typer.Option(
         None,
         "--secret-file",
-        help="Optional path to a file containing the HMAC secret.",
+        help="Optional path to a file containing the de-identification secret.",
     ),
     shift_dates: bool = typer.Option(
         True,
@@ -73,7 +73,7 @@ def run(
         help="Apply deterministic non-zero per-patient date shifting (default: enabled).",
     ),
 ) -> None:
-    """Run S1 Ingest -> S2 Validate -> S3 Normalize -> S4 Privacy -> S5 Verify & Swap."""
+    """Run the clinical data preparation, de-identification, and verification pipeline."""
     as_of_date = _parse_as_of(as_of)
     try:
         summary = run_pipeline(
@@ -97,7 +97,7 @@ def serve(
     db: Path = typer.Option(
         DEFAULT_OUT_DIR / CLEAN_DB_FILENAME,
         "--db",
-        help="Path to clean.duckdb (defaults to ./output/clean.duckdb).",
+        help="Path to the prepared clinical database (defaults to ./output/clean.duckdb).",
     ),
     host: str = typer.Option(
         "127.0.0.1",

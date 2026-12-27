@@ -20,3 +20,4 @@ output/
 artifacts/
 run_report.md
 temp*.md
+*.pdf

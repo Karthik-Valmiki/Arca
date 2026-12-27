@@ -1,55 +1,68 @@
 # Arca
 
-Privacy-preserving clinical cohort platform (`DuckDB` + `Python`) with strict CSV validation, unit/drug normalization, HMAC-SHA256 de-identification, deterministic date shifting, multi-layer PII verification, a minimalist researcher search page, and a read-only `FastAPI` aggregate query service.
+Arca is a privacy-preserving clinical cohort platform that validates, normalizes, and de-identifies clinical CSV exports into a read-only query database. It answers aggregate patient cohort counts only, never individual patient records, and withholds counts below 10 to protect patient privacy.
 
-## Architecture
+## Quick Start
 
-![Arca Architecture](assets/dumroo_SVG.svg)
+Prerequisites: `Python >= 3.11` and [`uv`](https://docs.astral.sh/uv/).
 
-## Prerequisites
-
-- `Python >= 3.11`
-- [`uv`](https://docs.astral.sh/uv/)
-
-Install dependencies:
+Install dependencies and prepare a clinical dataset from any folder containing the four required CSV files:
 
 ```bash
 uv sync
+uv run clinical run --data <folder>
 ```
 
-## Run the Pipeline (`S1 -> S5`)
-
-Single-command end-to-end execution (writes `clean.duckdb` and `run_report.md` into `./output` and removes `staging.duckdb` / `*.tmp` after verification):
-
-```bash
-uv run clinical run --data .
-```
-
-Optional flags:
-
-- `--out <dir>`: output directory (default: `./output`)
-- `--as-of YYYY-MM-DD`: reference date for future-date validation (default: today's local date)
-- `--secret-file <path>`: path to HMAC secret file (overrides auto-generated `<out>/.hmac_secret`; `CLINICAL_HMAC_SECRET` env var takes top precedence)
-- `--shift-dates / --no-shift-dates`: deterministic per-patient date shifting (`-180..+180`, never `0`; default: `--shift-dates`)
-
-## Launch the Read-Only Query API
-
-Start the FastAPI server against `output/clean.duckdb` (stop the server before re-running `clinical run` on Windows due to DuckDB file locking):
+Start the read-only query server against the prepared database (stop the server before re-running `clinical run` on Windows):
 
 ```bash
 uv run clinical serve --db output/clean.duckdb
 ```
 
-- **Researcher Search Interface**: `http://127.0.0.1:8000/`
-- **Swagger UI**: `http://127.0.0.1:8000/docs`
-- **Endpoints**:
-  - `GET /`
-  - `GET /health`
-  - `GET /audit/summary`
-  - `POST /query/count`
-  - `GET /query/research-question`
+- **Researcher Search UI**: `http://127.0.0.1:8000/`
+- **Interactive API Docs**: `http://127.0.0.1:8000/docs`
 
-## Run Tests
+## Architecture
+
+![Arca Architecture](assets/dumroo_SVG.svg)
+
+Arca separates offline data preparation from online querying across two isolated planes. The offline pipeline validates, normalizes, de-identifies, and verifies data into a fresh read-only database before discarding staging files, while the online server opens that database in strict read-only mode with external access disabled.
+
+## Expected Input
+
+Any directory containing these four CSV files with matching schemas works as input:
+
+| File | Contents |
+|---|---|
+| `patients.csv` | Patient identifiers, demographics, and birth/death dates |
+| `conditions.csv` | Patient diagnosis codes, descriptions, and start/stop dates |
+| `medications.csv` | Prescriptions, medication codes, descriptions, and start/stop dates |
+| `observations.csv` | Lab results, vital signs, numeric values, and measurement units |
+
+Raw CSV files are never uploaded or committed to version control.
+
+## Key Guarantees
+
+- **Zero silent drops**: Every structural reject, quarantine, duplicate removal, and unit normalization is recorded in an aggregate audit summary and `output/run_report.md`.
+- **Normalization**: Standardizes medication ingredients via an offline RxNorm lookup with regex fallback, and converts lab units (such as HbA1c `mmol/mol` to `%`) using dimensional formulas.
+- **De-identification & date shifting**: Replaces patient identifiers with domain-separated keyed hashes, strips direct PII, computes exact calendar age prior to shifting, and shifts dates deterministically per patient.
+- **Dynamic catalog**: The Researcher Search UI loads available diagnoses, medications, and numeric lab tests directly from the active dataset with zero hardcoded clinical options.
+- **Small-cell suppression**: Queries matching fewer than 10 patients (including `0`) return an identical withheld response (`suppressed: true`, `patient_count: null`).
+
+## CLI Options
+
+| Command | Flag | Default | Description |
+|---|---|---|---|
+| `clinical run` | `--data` | Required | Directory containing the four input CSV files |
+| `clinical run` | `--out` | `./output` | Output directory for the prepared database and run report |
+| `clinical run` | `--as-of` | Today | Reference date (`YYYY-MM-DD`) for future-date checks |
+| `clinical run` | `--secret-file` | `<out>/.hmac_secret` | Path to de-identification secret (`CLINICAL_HMAC_SECRET` env var overrides) |
+| `clinical run` | `--shift-dates` / `--no-shift-dates` | `--shift-dates` | Enable or disable deterministic non-zero per-patient date shifting |
+| `clinical serve` | `--db` | `./output/clean.duckdb` | Path to the prepared clinical database |
+| `clinical serve` | `--host` | `127.0.0.1` | Bind host for the web server |
+| `clinical serve` | `--port` | `8000` | Bind port for the web server |
+
+## Verification & Testing
 
 Run the full test suite:
 
@@ -57,8 +70,12 @@ Run the full test suite:
 uv run pytest -v
 ```
 
-Run the `T1-T5` bad-input & suppression suite specifically:
+The suite includes end-to-end bad-input and small-cell suppression tests (`T1-T5`), and every `clinical run` writes an aggregate-only verification summary to `output/run_report.md`.
 
-```bash
-uv run pytest tests/test_phase4.py -k "bad_input" -v
-```
+## Documentation
+
+See [DESIGN_AND_AI_LOG.md](DESIGN_AND_AI_LOG.md) for architecture rationale, multi-query differencing defense, known limitations, and the AI usage log.
+
+## Data & Privacy Notice
+
+This project uses synthetic data only, requires no committed API keys or external credentials, and keeps all generated secrets and databases local.
