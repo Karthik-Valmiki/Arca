@@ -35,7 +35,7 @@ from clinical.config import (
     VALID_AUDIT_ACTIONS,
 )
 from clinical.ingest import IngestValidationError
-from clinical.pipeline import run_phase1
+from clinical.pipeline import run_staging_only as run_phase1
 
 AS_OF = date(2026, 12, 28)
 runner = CliRunner()
@@ -480,14 +480,15 @@ def test_cli_run_outputs_valid_json_and_recreates_db(tmp_path: Path) -> None:
     assert payload["as_of"] == "2026-12-28"
     assert len(payload["files"]) == 4
 
-    # Re-run to ensure clean recreation of staging.duckdb without duplicate rows.
+    # Re-run to ensure clean recreation of clean.duckdb without duplicate rows.
     res2 = runner.invoke(
         app,
         ["run", "--data", str(data_dir), "--out", str(out_dir), "--as-of", "2026-12-28"],
     )
     assert res2.exit_code == 0, res2.output
-    con = duckdb.connect(str(out_dir / "staging.duckdb"), read_only=True)
+    assert not (out_dir / "staging.duckdb").exists()
+    con = duckdb.connect(str(out_dir / "clean.duckdb"), read_only=True)
     try:
-        assert con.execute("SELECT COUNT(*) FROM valid_patients").fetchone()[0] == 1
+        assert con.execute("SELECT COUNT(*) FROM patients").fetchone()[0] == 1
     finally:
         con.close()

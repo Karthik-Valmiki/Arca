@@ -3,11 +3,13 @@
 *.duckdb
 *.duckdb.wal
 *.tmp
+clean.duckdb.tmp*
 
 .env
 .env.*
 *.secret
 *.key
+.hmac_secret
 
 .venv/
 __pycache__/

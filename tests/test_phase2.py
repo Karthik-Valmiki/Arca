@@ -29,6 +29,7 @@ from clinical.config import (
     RULE_U2_UNIT_RELABELED,
     RULE_U3_GLOBULIN_BAD_UNIT,
     RULE_U3_GLOBULIN_CONVERTED,
+    RULE_U3_GLOBULIN_SCALE_SUSPECT,
     RULE_U4_EGFR_BAD_UNIT,
     RULE_U4_EGFR_RELABELED,
     RULE_U5_MISSING_UNIT,
@@ -38,7 +39,7 @@ from clinical.config import (
     RULE_V7B_POST_DEATH_STOP,
 )
 from clinical.drugs import TIER1_RXNORM, TIER2_REGEX, TIER_UNKNOWN, normalize_drug_pair
-from clinical.pipeline import run_phase1
+from clinical.pipeline import run_pipeline, run_staging_only as run_phase1
 
 AS_OF = date(2026, 12, 28)
 
@@ -232,8 +233,11 @@ def test_n1_n2_n3_and_n2_before_u5(tmp_path: Path) -> None:
     finally:
         con.close()
 
-    # Verify run_report.md exists and contains zero synthetic PII
-    report_text = (out_dir / "run_report.md").read_text(encoding="utf-8")
+    # Verify run_report.md exists after full pipeline run and contains zero synthetic PII
+    out_full = tmp_path / "out_full"
+    full_summary = run_pipeline(data_dir=data_dir, out_dir=out_full, as_of_date=AS_OF)
+    assert full_summary.all_accounting_ok
+    report_text = (out_full / "run_report.md").read_text(encoding="utf-8")
     for pii in ("PAT_ZETA_001", "SecretAlice", "SecretSmith", "999-00-0001"):
         assert pii not in report_text
 
@@ -391,6 +395,58 @@ def test_unit_normalization_u1_through_u5(tmp_path: Path) -> None:
         assert (15, RULE_U4_EGFR_BAD_UNIT, ACTION_QUARANTINE) in obs_audit
         assert (17, RULE_U5_NON_MODAL_UNIT, ACTION_QUARANTINE) in obs_audit
         assert (18, RULE_U5_MISSING_UNIT, ACTION_QUARANTINE) in obs_audit
+    finally:
+        con.close()
+
+
+def test_globulin_scale_suspect_flag(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+
+    observations = [
+        # Line 2: Plausible 25.0 g/L -> stays 25.0 g/L, NO suspect flag
+        _observation("P1", obs_date="2020-01-10T00:00:00Z", code="10834-0", value="25.0", units="g/L"),
+        # Line 3: Implausible 2.7 g/L -> stays 2.7 g/L, flagged U3_GLOBULIN_SCALE_SUSPECT
+        _observation("P1", obs_date="2020-01-11T00:00:00Z", code="10834-0", value="2.7", units="g/L"),
+    ]
+    _write_all(
+        data_dir,
+        patients=[_patient("P1")],
+        conditions=[_condition("P1")],
+        medications=[_medication("P1")],
+        observations=observations,
+    )
+    summary = run_phase1(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
+    assert summary.all_accounting_ok
+
+    con = duckdb.connect(str(out_dir / "staging.duckdb"), read_only=True)
+    try:
+        rows = con.execute(
+            "SELECT source_row_num, canonical_value, canonical_unit FROM norm_observations ORDER BY source_row_num"
+        ).fetchall()
+        assert rows == [
+            (2, pytest.approx(25.0), "g/L"),
+            (3, pytest.approx(2.7), "g/L"),
+        ]
+
+        suspect_rows = con.execute(
+            """
+            SELECT source_row_num, rule_code, action, column_name, reason
+            FROM audit
+            WHERE source_file = 'observations.csv' AND rule_code = ?
+            """,
+            [RULE_U3_GLOBULIN_SCALE_SUSPECT],
+        ).fetchall()
+        assert suspect_rows == [
+            (
+                3,
+                RULE_U3_GLOBULIN_SCALE_SUSPECT,
+                ACTION_FLAG_KEPT,
+                "VALUE",
+                "Globulin g/L value outside plausible 10-60 g/L range; possible source unit-label bug (g/L vs g/dL)",
+            )
+        ]
     finally:
         con.close()
 

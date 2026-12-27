@@ -6,8 +6,70 @@ from dataclasses import dataclass
 from pathlib import Path
 
 STAGING_DB_FILENAME = "staging.duckdb"
+CLEAN_DB_FILENAME = "clean.duckdb"
+CLEAN_DB_TMP_FILENAME = "clean.duckdb.tmp"
+HMAC_SECRET_FILENAME = ".hmac_secret"
 RUN_REPORT_FILENAME = "run_report.md"
+RUN_REPORT_TMP_FILENAME = "run_report.md.tmp"
 DEFAULT_OUT_DIR = Path("output")
+
+# Explicit Phase 3 drop lists (single-line toggleable)
+DROPPED_DEMOGRAPHIC_COLUMNS: tuple[str, ...] = (
+    "MARITAL",
+    "RACE",
+    "ETHNICITY",
+    "GENDER",
+)
+DROPPED_GEO_COLUMNS: tuple[str, ...] = (
+    "BIRTHPLACE",
+    "CITY",
+    "STATE",
+    "COUNTY",
+    "ZIP",
+    "LAT",
+    "LON",
+)
+DROPPED_PATIENT_COST_COLUMNS: tuple[str, ...] = (
+    "HEALTHCARE_EXPENSES",
+    "HEALTHCARE_COVERAGE",
+)
+DROPPED_MED_COST_AND_REASON_COLUMNS: tuple[str, ...] = (
+    "BASE_COST",
+    "PAYER_COVERAGE",
+    "DISPENSES",
+    "TOTALCOST",
+    "REASONCODE",
+    "REASONDESCRIPTION",
+)
+DROPPED_CLEAN_RAW_COLUMNS: frozenset[str] = frozenset(
+    {
+        "Id",
+        "SSN",
+        "DRIVERS",
+        "PASSPORT",
+        "PREFIX",
+        "FIRST",
+        "LAST",
+        "SUFFIX",
+        "MAIDEN",
+        "ADDRESS",
+        "BIRTHDATE",
+        "DEATHDATE",
+        "START",
+        "STOP",
+        "DATE",
+        "PATIENT",
+        "ENCOUNTER",
+        "PAYER",
+        "VALUE",
+        "UNITS",
+        "source_row_num",
+        *DROPPED_DEMOGRAPHIC_COLUMNS,
+        *DROPPED_GEO_COLUMNS,
+        *DROPPED_PATIENT_COST_COLUMNS,
+        *DROPPED_MED_COST_AND_REASON_COLUMNS,
+    }
+)
 
 DATE_TIMESTAMP_REGEX = r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2}))?"
 
@@ -54,6 +116,7 @@ RULE_U2_UNIT_RELABELED = "U2_UNIT_RELABELED"
 RULE_U2_LIVER_BAD_UNIT = "U2_LIVER_BAD_UNIT"
 RULE_U3_GLOBULIN_CONVERTED = "U3_GLOBULIN_CONVERTED"
 RULE_U3_GLOBULIN_BAD_UNIT = "U3_GLOBULIN_BAD_UNIT"
+RULE_U3_GLOBULIN_SCALE_SUSPECT = "U3_GLOBULIN_SCALE_SUSPECT"
 RULE_U4_EGFR_RELABELED = "U4_EGFR_RELABELED"
 RULE_U4_EGFR_BAD_UNIT = "U4_EGFR_BAD_UNIT"
 RULE_U5_NON_MODAL_UNIT = "U5_NON_MODAL_UNIT"

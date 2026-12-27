@@ -24,6 +24,7 @@ from clinical.config import (
     RULE_U2_UNIT_RELABELED,
     RULE_U3_GLOBULIN_BAD_UNIT,
     RULE_U3_GLOBULIN_CONVERTED,
+    RULE_U3_GLOBULIN_SCALE_SUSPECT,
     RULE_U4_EGFR_BAD_UNIT,
     RULE_U4_EGFR_RELABELED,
     RULE_U5_MISSING_UNIT,
@@ -594,6 +595,24 @@ def _normalize_observations(
         FROM _s3_obs_classified
         WHERE _quarantine_rule IS NULL
         """
+    )
+
+    _append_audit_rows(
+        con,
+        source_table=OBSERVATIONS_SPEC.norm_table,
+        source_file=OBSERVATIONS_SPEC.filename,
+        where_clause=(
+            "TRIM(\"CODE\") = '10834-0' "
+            "AND is_numeric "
+            "AND canonical_unit = 'g/L' "
+            "AND (canonical_value < 10.0 OR canonical_value > 60.0)"
+        ),
+        rule_code_expr=quote_literal(RULE_U3_GLOBULIN_SCALE_SUSPECT),
+        action_expr=quote_literal(ACTION_FLAG_KEPT),
+        column_name_expr=quote_literal("VALUE"),
+        reason_expr=quote_literal(
+            "Globulin g/L value outside plausible 10-60 g/L range; possible source unit-label bug (g/L vs g/dL)"
+        ),
     )
 
     quarantined_s3, norm_rows = con.execute(

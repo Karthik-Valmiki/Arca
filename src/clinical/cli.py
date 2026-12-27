@@ -13,7 +13,9 @@ import typer
 
 from clinical.config import DEFAULT_OUT_DIR
 from clinical.ingest import IngestValidationError
-from clinical.pipeline import run_phase1
+from clinical.pipeline import run_pipeline
+from clinical.privacy import PrivacyError
+from clinical.verify import VerificationError
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -51,22 +53,38 @@ def run(
     out: Path = typer.Option(
         DEFAULT_OUT_DIR,
         "--out",
-        help="Output directory for staging.duckdb and run_report.md (defaults to ./output).",
+        help="Output directory for clean.duckdb and run_report.md (defaults to ./output).",
     ),
     as_of: Optional[str] = typer.Option(
         None,
         "--as-of",
         help="As-of date in YYYY-MM-DD format (defaults to today's local date).",
     ),
+    secret_file: Optional[Path] = typer.Option(
+        None,
+        "--secret-file",
+        help="Optional path to a file containing the HMAC secret.",
+    ),
+    shift_dates: bool = typer.Option(
+        True,
+        "--shift-dates/--no-shift-dates",
+        help="Apply deterministic non-zero per-patient date shifting (default: enabled).",
+    ),
 ) -> None:
-    """Run S1 Ingest -> S2 Validate -> S3 Normalize -> run_report.md."""
+    """Run S1 Ingest -> S2 Validate -> S3 Normalize -> S4 Privacy -> S5 Verify & Swap."""
     as_of_date = _parse_as_of(as_of)
     try:
-        summary = run_phase1(data_dir=data, out_dir=out, as_of_date=as_of_date)
-    except IngestValidationError as exc:
+        summary = run_pipeline(
+            data_dir=data,
+            out_dir=out,
+            as_of_date=as_of_date,
+            secret_file=secret_file,
+            shift_dates=shift_dates,
+        )
+    except (IngestValidationError, PrivacyError, VerificationError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 
     typer.echo(json.dumps(asdict(summary), indent=2))
-    if not summary.all_accounting_ok:
+    if not (summary.all_accounting_ok and summary.cohort_invariance_ok):
         raise typer.Exit(code=1)
