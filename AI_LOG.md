@@ -12,3 +12,7 @@ Had AI draft the `INSERT` query to log reject metadata into the audit table. It 
 ## 2026-12-28 - Phase 2
 
 Used AI to run the U3 Globulin conversion from g/dL to g/L. The summary showed `after_max` jumping from 4.0 to 40.0, which looked off. Checking the SQL showed that 12,773 rows labeled as g/L actually had numbers in the 2.0 to 3.5 range (which is the g/dL scale). Rather than guessing and risking corrupting legitimate g/L values, I kept the strict conversion math and added a `U3_GLOBULIN_SCALE_SUSPECT` flag to catch those rows.
+
+## 2026-12-28 - Phase 3
+
+Used AI to help map out the S4 and S5 de-identification logic and the database swap. The initial approach just dropped the raw tables inside `staging.duckdb` and renamed the file, which is risky because deleted database pages can still hold leftover PII bytes on disk. It also shifted dates before calculating `age_at_event` (which messes up leap-year age boundaries) and tried to use an `hmac()` function that DuckDB doesn't actually have. Instead, I wrote the clean tables into a brand-new `clean.duckdb.tmp` file and ran a 4 MB chunked binary scan on the file to be sure no raw PII leaked. I also moved the `age_at_event` calculation before the date shift, and handled the HMAC hashing in Python using `hmac.digest` only on the distinct IDs.
