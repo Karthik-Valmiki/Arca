@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
@@ -471,3 +472,125 @@ def test_health_audit_missing_db_and_concurrency(tmp_path: Path) -> None:
             body == {"suppressed": False, "patient_count": 10, "reason": None}
             for _, body in results
         )
+
+
+def test_arca_search_page_openapi_hygiene_and_readme_svg(tmp_path: Path) -> None:
+    db_path = _build_api_fixture(tmp_path)
+    app = create_app(db_path)
+
+    with TestClient(app) as client:
+        # GET / returns 200 HTML containing Arca and no em/en dashes
+        home = client.get("/")
+        assert home.status_code == 200
+        assert "text/html" in home.headers["content-type"]
+        assert "Arca" in home.text
+        assert "\u2014" not in home.text
+        assert "\u2013" not in home.text
+
+        # GET /openapi.json has title Arca, no em/en dashes, no forbidden internal keywords
+        spec_resp = client.get("/openapi.json")
+        assert spec_resp.status_code == 200
+        spec = spec_resp.json()
+        assert spec["info"]["title"] == "Arca"
+
+        spec_text = spec_resp.text
+        assert "\u2014" not in spec_text
+        assert "\u2013" not in spec_text
+
+        lower_spec = spec_text.lower()
+        forbidden_terms = (
+            "duckdb",
+            "pydantic",
+            "starlette",
+            "uvicorn",
+            "fastapi",
+            "hmac",
+            "sql",
+            "cte",
+            "threadpool",
+            "cursor",
+            "s1",
+            "s2",
+            "s3",
+            "s4",
+            "s5",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v8",
+            "canonical",
+            "run_metadata",
+            "run metadata",
+            "aggregate audit",
+            "small-cell",
+            "suppression threshold",
+            "clean.duckdb",
+            "staging.duckdb",
+            "parameterized",
+        )
+        for term in forbidden_terms:
+            assert not re.search(rf"\b{re.escape(term)}\b", lower_spec), (
+                f"Forbidden internal term found in OpenAPI spec: {term}"
+            )
+
+        # /audit/summary and / are excluded from OpenAPI schema, while /audit/summary still returns 200
+        assert "/audit/summary" not in spec["paths"]
+        assert "/" not in spec["paths"]
+        audit_resp = client.get("/audit/summary")
+        assert audit_resp.status_code == 200
+
+        # Suppressed reason is plain and non-technical
+        suppressed = client.post(
+            "/query/count",
+            json={"lab": {"code": "4548-4", "operator": ">", "value": 99.0}},
+        )
+        assert suppressed.status_code == 200
+        assert suppressed.json()["reason"] == "Count withheld to protect patient privacy."
+
+    # README.md references the existing .svg file in assets/
+    repo_root = Path(__file__).resolve().parent.parent
+    svg_files = list((repo_root / "assets").glob("*.svg"))
+    assert svg_files, "Expected at least one .svg file in assets/"
+    readme_text = (repo_root / "README.md").read_text(encoding="utf-8")
+    for svg_file in svg_files:
+        assert f"assets/{svg_file.name}" in readme_text
+
+
+def test_catalog_reflects_dataset_without_pii_or_counts(tmp_path: Path) -> None:
+    db_path = _build_api_fixture(tmp_path)
+    app = create_app(db_path)
+
+    with TestClient(app) as client:
+        # GET / HTML/JS has zero hardcoded clinical codes or drug names
+        home = client.get("/")
+        assert home.status_code == 200
+        assert "44054006" not in home.text
+        assert "metformin" not in home.text.lower()
+        assert "4548-4" not in home.text
+
+        # GET /catalog reflects the synthetic dataset's distinct diagnosis, drug, and numeric lab
+        resp = client.get("/catalog")
+        assert resp.status_code == 200
+        data = resp.json()
+
+        assert data["diagnoses"] == [
+            {"code": "44054006", "description": "Diabetes"},
+        ]
+        assert data["drugs"] == ["metformin"]
+        # Non-numeric observation 9999-9 from fixture must be excluded
+        assert data["labs"] == [
+            {"code": "4548-4", "description": "HbA1c", "unit": "%"},
+        ]
+
+        # Zero patient tokens, zero counts, zero individual records
+        raw_text = resp.text.lower()
+        assert "patient_token" not in raw_text
+        assert "patient_count" not in raw_text
+        assert "count" not in raw_text
+        assert "p001" not in raw_text
+
+
