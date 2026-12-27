@@ -654,4 +654,40 @@ def test_f1_description_and_catalog_suppression(tmp_path: Path) -> None:
         assert "88888-8" not in lab_codes
 
 
+def test_f2_report_scan_ignores_template_and_catches_folder_surname(tmp_path: Path) -> None:
+    """F2: LAST='Rule' succeeds, while a patient surname used as input folder name is caught."""
+    # 1. LAST='Rule' succeeds without colliding with 'Rule Code' heading
+    data_dir = tmp_path / "clean_input"
+    out_dir = tmp_path / "out_ok"
+    data_dir.mkdir()
+    patients = [_patient("P001", birthdate="1980-01-01") | {"LAST": "Rule"}]
+    _write_all(
+        data_dir,
+        patients,
+        [_condition("P001")],
+        [_medication("P001")],
+        [_observation("P001")],
+    )
+    summary = run_pipeline(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
+    assert summary.pii_scan.report_hits == 0
+
+    # 2. Patient surname used as input folder name is still caught
+    surname_dir = tmp_path / "Zephyr"
+    out_bad = tmp_path / "out_bad"
+    surname_dir.mkdir()
+    patients_bad = [_patient("P001", birthdate="1980-01-01") | {"LAST": "Zephyr"}]
+    _write_all(
+        surname_dir,
+        patients_bad,
+        [_condition("P001")],
+        [_medication("P001")],
+        [_observation("P001")],
+    )
+    from clinical.verify import VerificationError
+
+    with pytest.raises(VerificationError, match="Report PII scan"):
+        run_pipeline(data_dir=surname_dir, out_dir=out_bad, as_of_date=AS_OF)
+
+
+
 

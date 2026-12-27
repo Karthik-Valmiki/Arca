@@ -408,9 +408,17 @@ def run_report_pii_scan(
     con: duckdb.DuckDBPyConnection,
     report_tmp_path: Path,
 ) -> int:
-    """Check word-boundary matches in run_report.md.tmp for non-city PII values (>=4 chars)."""
+    """Check word-boundary matches in data-derived report strings (e.g., input folder name)."""
     report_text = report_tmp_path.read_text(encoding="utf-8")
-    report_lower = report_text.lower()
+    data_strings = re.findall(
+        r"^- \*\*Input Folder\*\*: `([^`]+)`$",
+        report_text,
+        flags=re.MULTILINE,
+    )
+    scan_text = "\n".join(data_strings)
+    if not scan_text:
+        return 0
+    scan_lower = scan_text.lower()
 
     pii_rows = con.execute(
         """
@@ -429,11 +437,11 @@ def run_report_pii_scan(
     for category, val in pii_rows:
         val_lower = val.lower()
         words = re.findall(r"\w+", val_lower)
-        # Sound pre-filter: if any alphanumeric token in val isn't in report_lower, regex cannot match.
-        if words and not all(w in report_lower for w in words):
+        # Sound pre-filter: if any alphanumeric token in val isn't in scan_lower, regex cannot match.
+        if words and not all(w in scan_lower for w in words):
             continue
         pattern = re.compile(rf"(?<!\w){re.escape(val)}(?!\w)", re.IGNORECASE)
-        matches = len(pattern.findall(report_text))
+        matches = len(pattern.findall(scan_text))
         if matches > 0:
             hits_by_cat[category] = hits_by_cat.get(category, 0) + matches
 
