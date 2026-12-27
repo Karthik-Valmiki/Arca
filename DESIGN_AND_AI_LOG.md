@@ -16,7 +16,7 @@ A single `< 10` suppression threshold cannot stop an attacker from running `coun
 3. **Set-difference / overlap checks**: Refuse queries whose matching `patient_token` set differs from any recent query by `1-9` individuals (`0 < |S_new △ S_prev| < 10`).
 4. **Per-user privacy / query budgets**: Rate-limit and cap cumulative queries per user window.
 
-**Honest caveat**: Colluding accounts can still coordinate queries to bypass per-user budgets and per-user overlap checks unless cross-user set-difference tracking or calibrated differential privacy noise is enforced.
+**Honest caveat**: Colluding accounts can still coordinate queries to bypass per-user budgets and per-user overlap checks unless cross-user set-difference tracking or calibrated differential privacy noise is enforced. In the current prototype (`STRICT_VALUE_ALLOWLIST = False`), differencing (`HbA1c > 5.69` minus `> 5.7`) remains possible and is intentionally uncoded as permitted by the specification.
 
 ## 3. Limits & What Was Left Out
 
@@ -29,4 +29,4 @@ A single `< 10` suppression threshold cannot stop an attacker from running `coun
 AI assisted with architecture review, DuckDB SQL/Python scaffolding, and pytest case design. Key defects caught and resolved via testing and inspection:
 - **DuckDB 2.0.1 quirks (Phase 1)**: `preserve_insertion_order` fails as a `read_csv` argument (`Binder Error`), requiring connection `SET`; `auto_detect` crashes on tiny high-error CSVs, requiring explicit `VARCHAR` schema maps; `error_type` is an `ENUM` requiring `CAST(... AS VARCHAR)`.
 - **Clinical & privacy logic (Phases 2-3)**: Caught that dropping raw tables in `staging.duckdb` can leave PII bytes on disk (`clean.duckdb.tmp` + 4 MB binary scan replaced it), `age_at_event` must be computed before date shifting on leap-year birthdays, DuckDB lacks built-in `hmac()`, and Globulin `10834-0` needed `g/dL` canonicalization (`U3_GLOBULIN_RELABELED` for `g/L < 10`, `U3_GLOBULIN_CONVERTED` for `g/L >= 10`).
-- **API & UI serving (Phase 4)**: Verified `enable_external_access=false` propagates to per-request cursors on `read_only=True` connections with plain `def` threadpool handlers (`httpx` + `TestClient`), and stripped internal engineering terms from Swagger UI, CLI help, and the data-driven `/` search page.
+- **Audit fixes (F1-F5)**: Gated rare `(code, description)` pairs and `/catalog` entries at `>= 10` patients, restricted report PII scanning to data-derived strings, masked `< 10` funnel outputs (and `1-9` V7 diffs), balanced binary spot-check sampling (`50` per category across `Id`, `SSN`, `DRIVERS`, `PASSPORT`, `ADDRESS`), and canonicalized Globulin `10834-0` to `g/dL`.

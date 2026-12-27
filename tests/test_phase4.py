@@ -778,6 +778,31 @@ def test_f4_binary_scan_samples_all_five_categories() -> None:
         con.close()
 
 
+def test_f6_three_cohort_copies_agree(tmp_path: Path) -> None:
+    """F6: All three cohort logic copies (normalize, verify, API query) return the same count."""
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+
+    patients = [_patient(f"P{i:03d}", birthdate="1980-01-01") for i in range(1, 13)]
+    patients[11] = _patient("P012", birthdate="2002-06-01")  # age 17 -> excluded
+    conditions = [_condition(f"P{i:03d}", start="2019-01-01") for i in range(1, 13)]
+    medications = [_medication(f"P{i:03d}", start="2020-01-01T08:00:00Z") for i in range(1, 13)]
+    observations = [_observation(f"P{i:03d}", obs_date="2020-02-01T09:00:00Z") for i in range(1, 13)]
+    observations[10] = _observation("P011", obs_date="2020-01-01T23:00:00Z")  # same-day -> excluded
+
+    _write_all(data_dir, patients, conditions, medications, observations)
+    summary = run_pipeline(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
+
+    with TestClient(create_app(out_dir / "clean.duckdb")) as client:
+        api_count = client.get("/query/research-question").json()["result"]["patient_count"]
+
+    norm_count = summary.cohort_funnel.step4_hba1c_gt_5_7_after_first_metformin
+    verify_count = summary.clean_cohort_funnel.step4_hba1c_gt_5_7_after_first_metformin
+    assert norm_count == verify_count == api_count == 10
+
+
+
 
 
 
