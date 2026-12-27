@@ -268,7 +268,7 @@ def fetch_audit_summary(cursor: duckdb.DuckDBPyConnection) -> AuditSummaryRespon
 
 
 def fetch_catalog(cursor: duckdb.DuckDBPyConnection) -> CatalogResponse:
-    """Return distinct diagnoses, drug ingredients, and numeric labs (no counts or tokens)."""
+    """Return distinct diagnoses, drug ingredients, and numeric labs held by >= SUPPRESSION_THRESHOLD patients."""
     diag_rows = cursor.execute(
         """
         SELECT TRIM(code) AS code,
@@ -276,8 +276,10 @@ def fetch_catalog(cursor: duckdb.DuckDBPyConnection) -> CatalogResponse:
         FROM conditions
         WHERE code IS NOT NULL AND TRIM(code) != ''
         GROUP BY TRIM(code)
+        HAVING COUNT(DISTINCT patient_token) >= ?
         ORDER BY description NULLS LAST, code
-        """
+        """,
+        [SUPPRESSION_THRESHOLD],
     ).fetchall()
     diagnoses = [
         CatalogDiagnosis(
@@ -289,11 +291,14 @@ def fetch_catalog(cursor: duckdb.DuckDBPyConnection) -> CatalogResponse:
 
     drug_rows = cursor.execute(
         """
-        SELECT DISTINCT TRIM(ing) AS ing
+        SELECT TRIM(ing) AS ing
         FROM medications, UNNEST(generic_ingredients) AS t(ing)
         WHERE ing IS NOT NULL AND TRIM(ing) != ''
+        GROUP BY TRIM(ing)
+        HAVING COUNT(DISTINCT patient_token) >= ?
         ORDER BY ing
-        """
+        """,
+        [SUPPRESSION_THRESHOLD],
     ).fetchall()
     drugs = [str(r[0]) for r in drug_rows]
 
@@ -308,8 +313,10 @@ def fetch_catalog(cursor: duckdb.DuckDBPyConnection) -> CatalogResponse:
           AND code IS NOT NULL
           AND TRIM(code) != ''
         GROUP BY TRIM(code)
+        HAVING COUNT(DISTINCT patient_token) >= ?
         ORDER BY description NULLS LAST, code
-        """
+        """,
+        [SUPPRESSION_THRESHOLD],
     ).fetchall()
     labs = [
         CatalogLab(

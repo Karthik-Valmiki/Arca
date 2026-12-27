@@ -594,3 +594,64 @@ def test_catalog_reflects_dataset_without_pii_or_counts(tmp_path: Path) -> None:
         assert "p001" not in raw_text
 
 
+def test_f1_description_and_catalog_suppression(tmp_path: Path) -> None:
+    """F1: Rare (code, description) pairs are nullified in clean.duckdb and omitted from /catalog."""
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+
+    patients = [_patient(f"P{i:03d}", birthdate="1980-01-01") for i in range(1, 13)]
+    patients[0]["FIRST"] = "AliceUnique"
+    patients[0]["LAST"] = "ZephyrUnique"
+    patients[0]["SSN"] = "999-88-7777"
+
+    conditions = [_condition(f"P{i:03d}", start="2020-01-01") for i in range(1, 13)]
+    # Plant name + SSN in 1 patient's condition description (unique code)
+    conditions.append(
+        {
+            "START": "2020-02-01",
+            "STOP": "",
+            "PATIENT": "P001",
+            "ENCOUNTER": "ENC_RARE",
+            "CODE": "99999901",
+            "DESCRIPTION": "AliceUnique ZephyrUnique SSN 999-88-7777 rare finding",
+        }
+    )
+    medications = [_medication(f"P{i:03d}", start="2020-01-01T08:00:00Z") for i in range(1, 13)]
+    observations = [_observation(f"P{i:03d}", obs_date="2020-02-01T09:00:00Z") for i in range(1, 13)]
+    # Rare observation description held by 1 patient
+    observations.append(
+        _observation(
+            "P001",
+            obs_date="2020-03-01T09:00:00Z",
+            code="88888-8",
+            value="42",
+            units="U/L",
+        )
+        | {"DESCRIPTION": "SecretObs AliceUnique 999-88-7777"}
+    )
+
+    _write_all(data_dir, patients, conditions, medications, observations)
+    summary = run_pipeline(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
+    assert summary.all_accounting_ok
+
+    clean_bytes = (out_dir / "clean.duckdb").read_bytes()
+    assert b"AliceUnique" not in clean_bytes
+    assert b"ZephyrUnique" not in clean_bytes
+    assert b"999-88-7777" not in clean_bytes
+
+    report_text = (out_dir / "run_report.md").read_text(encoding="utf-8")
+    assert "AliceUnique" not in report_text
+    assert "999-88-7777" not in report_text
+
+    with TestClient(create_app(out_dir / "clean.duckdb")) as client:
+        cat = client.get("/catalog").json()
+        diag_codes = [d["code"] for d in cat["diagnoses"]]
+        lab_codes = [l["code"] for l in cat["labs"]]
+        assert "44054006" in diag_codes
+        assert "99999901" not in diag_codes
+        assert "4548-4" in lab_codes
+        assert "88888-8" not in lab_codes
+
+
+
