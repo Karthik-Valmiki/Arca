@@ -15,6 +15,7 @@ from clinical.config import (
     DATASET_SPECS,
     RUN_REPORT_FILENAME,
     STAGING_DB_FILENAME,
+    SUPPRESSION_THRESHOLD,
 )
 from clinical.ingest import (
     IngestStats,
@@ -276,8 +277,14 @@ def run_pipeline(
         clean_funnel = compute_clean_cohort_funnel(con)
         cohort_invariance_ok = clean_funnel == p2.cohort_funnel
         if not cohort_invariance_ok:
+            def _mask_funnel(f: CohortFunnel) -> dict[str, int | str]:
+                return {
+                    k: (f"<{SUPPRESSION_THRESHOLD}" if v < SUPPRESSION_THRESHOLD else v)
+                    for k, v in asdict(f).items()
+                }
+
             raise VerificationError(
-                f"Cohort invariance failed: clean={clean_funnel} != norm={p2.cohort_funnel}"
+                f"Cohort invariance failed: clean={_mask_funnel(clean_funnel)} != norm={_mask_funnel(p2.cohort_funnel)}"
             )
 
         _populate_raw_pii_temp_table(con)
@@ -332,7 +339,7 @@ def run_pipeline(
         report_hits = run_report_pii_scan(con, report_tmp_path)
 
         # Collect binary byte scan samples before detaching
-        samples = collect_binary_scan_samples(con, limit=200)
+        samples = collect_binary_scan_samples(con)
         con.execute("DROP TABLE IF EXISTS _s5_raw_pii")
 
         # Flush, detach clean_out, and close staging connection before Check D

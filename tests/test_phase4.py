@@ -594,3 +594,216 @@ def test_catalog_reflects_dataset_without_pii_or_counts(tmp_path: Path) -> None:
         assert "p001" not in raw_text
 
 
+def test_f1_description_and_catalog_suppression(tmp_path: Path) -> None:
+    """F1: Rare (code, description) pairs are nullified in clean.duckdb and omitted from /catalog."""
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+
+    patients = [_patient(f"P{i:03d}", birthdate="1980-01-01") for i in range(1, 13)]
+    patients[0]["FIRST"] = "AliceUnique"
+    patients[0]["LAST"] = "ZephyrUnique"
+    patients[0]["SSN"] = "999-88-7777"
+
+    conditions = [_condition(f"P{i:03d}", start="2020-01-01") for i in range(1, 13)]
+    # Plant name + SSN in 1 patient's condition description (unique code)
+    conditions.append(
+        {
+            "START": "2020-02-01",
+            "STOP": "",
+            "PATIENT": "P001",
+            "ENCOUNTER": "ENC_RARE",
+            "CODE": "99999901",
+            "DESCRIPTION": "AliceUnique ZephyrUnique SSN 999-88-7777 rare finding",
+        }
+    )
+    medications = [_medication(f"P{i:03d}", start="2020-01-01T08:00:00Z") for i in range(1, 13)]
+    observations = [_observation(f"P{i:03d}", obs_date="2020-02-01T09:00:00Z") for i in range(1, 13)]
+    # Rare observation description held by 1 patient
+    observations.append(
+        _observation(
+            "P001",
+            obs_date="2020-03-01T09:00:00Z",
+            code="88888-8",
+            value="42",
+            units="U/L",
+        )
+        | {"DESCRIPTION": "SecretObs AliceUnique 999-88-7777"}
+    )
+
+    _write_all(data_dir, patients, conditions, medications, observations)
+    summary = run_pipeline(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
+    assert summary.all_accounting_ok
+
+    clean_bytes = (out_dir / "clean.duckdb").read_bytes()
+    assert b"AliceUnique" not in clean_bytes
+    assert b"ZephyrUnique" not in clean_bytes
+    assert b"999-88-7777" not in clean_bytes
+
+    report_text = (out_dir / "run_report.md").read_text(encoding="utf-8")
+    assert "AliceUnique" not in report_text
+    assert "999-88-7777" not in report_text
+
+    with TestClient(create_app(out_dir / "clean.duckdb")) as client:
+        cat = client.get("/catalog").json()
+        diag_codes = [d["code"] for d in cat["diagnoses"]]
+        lab_codes = [l["code"] for l in cat["labs"]]
+        assert "44054006" in diag_codes
+        assert "99999901" not in diag_codes
+        assert "4548-4" in lab_codes
+        assert "88888-8" not in lab_codes
+
+
+def test_f2_report_scan_ignores_template_and_catches_folder_surname(tmp_path: Path) -> None:
+    """F2: LAST='Rule' succeeds, while a patient surname used as input folder name is caught."""
+    # 1. LAST='Rule' succeeds without colliding with 'Rule Code' heading
+    data_dir = tmp_path / "clean_input"
+    out_dir = tmp_path / "out_ok"
+    data_dir.mkdir()
+    patients = [_patient("P001", birthdate="1980-01-01") | {"LAST": "Rule"}]
+    _write_all(
+        data_dir,
+        patients,
+        [_condition("P001")],
+        [_medication("P001")],
+        [_observation("P001")],
+    )
+    summary = run_pipeline(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
+    assert summary.pii_scan.report_hits == 0
+
+    # 2. Patient surname used as input folder name is still caught
+    surname_dir = tmp_path / "Zephyr"
+    out_bad = tmp_path / "out_bad"
+    surname_dir.mkdir()
+    patients_bad = [_patient("P001", birthdate="1980-01-01") | {"LAST": "Zephyr"}]
+    _write_all(
+        surname_dir,
+        patients_bad,
+        [_condition("P001")],
+        [_medication("P001")],
+        [_observation("P001")],
+    )
+    from clinical.verify import VerificationError
+
+    with pytest.raises(VerificationError, match="Report PII scan"):
+        run_pipeline(data_dir=surname_dir, out_dir=out_bad, as_of_date=AS_OF)
+
+
+def test_f3_under_10_masked_in_report_and_cli(tmp_path: Path) -> None:
+    """F3: Counts < 10 are masked as <10 in run_report.md and CLI JSON, and 1-9 diffs withhold col 2."""
+    data_dir = tmp_path / "data_8"
+    out_dir = tmp_path / "out_8"
+    data_dir.mkdir()
+    patients = [_patient(f"P{i:03d}", birthdate="1980-01-01") for i in range(1, 9)]
+    _write_all(
+        data_dir,
+        patients,
+        [_condition(f"P{i:03d}") for i in range(1, 9)],
+        [_medication(f"P{i:03d}") for i in range(1, 9)],
+        [_observation(f"P{i:03d}") for i in range(1, 9)],
+    )
+
+    res = runner.invoke(
+        cli_app,
+        ["run", "--data", str(data_dir), "--out", str(out_dir), "--as-of", "2026-12-28"],
+    )
+    assert res.exit_code == 0
+    import json
+
+    cli_payload = json.loads(res.output)
+    for key in ("cohort_funnel", "clean_cohort_funnel", "v7_sensitivity"):
+        assert all(v == "<10" for v in cli_payload[key].values())
+
+    report_text = (out_dir / "run_report.md").read_text(encoding="utf-8")
+    section_7 = report_text.split("## 7.")[1].split("## 8.")[0]
+    assert "<10" in section_7
+    assert "| 8 |" not in section_7
+
+    # 12 qualifying patients, 2 with post-death observation (diff = 2 in 1..9 -> col 2 withheld)
+    data_diff = tmp_path / "data_diff"
+    out_diff = tmp_path / "out_diff"
+    data_diff.mkdir()
+    patients_diff = [
+        _patient(f"P{i:03d}", birthdate="1980-01-01")
+        | ({"DEATHDATE": "2020-01-15"} if i <= 2 else {})
+        for i in range(1, 13)
+    ]
+    _write_all(
+        data_diff,
+        patients_diff,
+        [_condition(f"P{i:03d}", start="2020-01-01") for i in range(1, 13)],
+        [_medication(f"P{i:03d}", start="2020-01-01T08:00:00Z") for i in range(1, 13)],
+        [_observation(f"P{i:03d}", obs_date="2020-02-01T09:00:00Z") for i in range(1, 13)],
+    )
+    run_pipeline(data_dir=data_diff, out_dir=out_diff, as_of_date=AS_OF)
+    diff_report = (out_diff / "run_report.md").read_text(encoding="utf-8")
+    assert "| Step 4: + HbA1c `4548-4 > 5.7%` strictly after first metformin | 12 | Withheld |" in diff_report
+
+
+def test_f4_binary_scan_samples_all_five_categories() -> None:
+    """F4: With > 200 patients, collect_binary_scan_samples samples Id, SSN, DRIVERS, PASSPORT, ADDRESS."""
+    from clinical.verify import _populate_raw_pii_temp_table, collect_binary_scan_samples
+
+    con = duckdb.connect(":memory:")
+    try:
+        for tbl, spec in (
+            ("raw_patients", PATIENTS_SPEC),
+            ("raw_conditions", CONDITIONS_SPEC),
+            ("raw_medications", MEDICATIONS_SPEC),
+            ("raw_observations", OBSERVATIONS_SPEC),
+        ):
+            cols_sql = ", ".join(f'"{c}" VARCHAR' for c in spec.required_columns)
+            con.execute(f"CREATE TABLE {tbl} ({cols_sql})")
+
+        placeholders = ", ".join(["?"] * len(PATIENTS_SPEC.required_columns))
+        for i in range(1, 221):
+            row = _patient(f"PAT_{i:04d}")
+            row["DRIVERS"] = f"DRV_{i:06d}"
+            row["PASSPORT"] = f"PSP_{i:06d}"
+            row["ADDRESS"] = f"{1000 + i} Oakwood Avenue"
+            vals = [row[c] for c in PATIENTS_SPEC.required_columns]
+            con.execute(f"INSERT INTO raw_patients VALUES ({placeholders})", vals)
+
+        _populate_raw_pii_temp_table(con)
+        samples = collect_binary_scan_samples(con)
+        counts: dict[str, int] = {}
+        for cat, _ in samples:
+            counts[cat] = counts.get(cat, 0) + 1
+
+        for expected_cat in ("Id", "SSN", "DRIVERS", "PASSPORT", "ADDRESS"):
+            assert counts.get(expected_cat, 0) == 50
+        assert "FIRST" not in counts
+        assert "LAST" not in counts
+    finally:
+        con.close()
+
+
+def test_f6_three_cohort_copies_agree(tmp_path: Path) -> None:
+    """F6: All three cohort logic copies (normalize, verify, API query) return the same count."""
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+
+    patients = [_patient(f"P{i:03d}", birthdate="1980-01-01") for i in range(1, 13)]
+    patients[11] = _patient("P012", birthdate="2002-06-01")  # age 17 -> excluded
+    conditions = [_condition(f"P{i:03d}", start="2019-01-01") for i in range(1, 13)]
+    medications = [_medication(f"P{i:03d}", start="2020-01-01T08:00:00Z") for i in range(1, 13)]
+    observations = [_observation(f"P{i:03d}", obs_date="2020-02-01T09:00:00Z") for i in range(1, 13)]
+    observations[10] = _observation("P011", obs_date="2020-01-01T23:00:00Z")  # same-day -> excluded
+
+    _write_all(data_dir, patients, conditions, medications, observations)
+    summary = run_pipeline(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
+
+    with TestClient(create_app(out_dir / "clean.duckdb")) as client:
+        api_count = client.get("/query/research-question").json()["result"]["patient_count"]
+
+    norm_count = summary.cohort_funnel.step4_hba1c_gt_5_7_after_first_metformin
+    verify_count = summary.clean_cohort_funnel.step4_hba1c_gt_5_7_after_first_metformin
+    assert norm_count == verify_count == api_count == 10
+
+
+
+
+
+
+

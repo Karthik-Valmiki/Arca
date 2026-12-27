@@ -24,7 +24,7 @@ from clinical.config import (
     RULE_U2_UNIT_RELABELED,
     RULE_U3_GLOBULIN_BAD_UNIT,
     RULE_U3_GLOBULIN_CONVERTED,
-    RULE_U3_GLOBULIN_SCALE_SUSPECT,
+    RULE_U3_GLOBULIN_RELABELED,
     RULE_U4_EGFR_BAD_UNIT,
     RULE_U4_EGFR_RELABELED,
     RULE_U5_MISSING_UNIT,
@@ -484,8 +484,8 @@ def _normalize_observations(
             CASE
                 WHEN _code_t = '4548-4' AND _is_num AND LOWER(COALESCE(_unit_t, '')) = 'mmol/mol'
                     THEN 0.09148 * _num_val + 2.152
-                WHEN _code_t = '10834-0' AND _is_num AND _unit_t = 'g/dL'
-                    THEN _num_val * 10.0
+                WHEN _code_t = '10834-0' AND _is_num AND _unit_t = 'g/L' AND _num_val >= 10.0
+                    THEN _num_val / 10.0
                 WHEN _is_num THEN _num_val
                 ELSE NULL
             END AS canonical_value,
@@ -493,7 +493,7 @@ def _normalize_observations(
                 WHEN NOT _is_num THEN _unit_t
                 WHEN _code_t = '4548-4' THEN '%'
                 WHEN _code_t IN ('6768-6', '1742-6', '1920-8') THEN 'U/L'
-                WHEN _code_t = '10834-0' THEN 'g/L'
+                WHEN _code_t = '10834-0' THEN 'g/dL'
                 WHEN _code_t = '33914-3' THEN 'mL/min/{{1.73_m2}}'
                 ELSE _modal_unit
             END AS canonical_unit,
@@ -502,7 +502,9 @@ def _normalize_observations(
                     THEN {quote_literal(RULE_U1_HBA1C_CONVERTED)}
                 WHEN _code_t IN ('6768-6', '1742-6', '1920-8') AND _is_num AND _unit_t = '[iU]/L'
                     THEN {quote_literal(RULE_U2_UNIT_RELABELED)}
-                WHEN _code_t = '10834-0' AND _is_num AND _unit_t = 'g/dL'
+                WHEN _code_t = '10834-0' AND _is_num AND _unit_t = 'g/L' AND _num_val < 10.0
+                    THEN {quote_literal(RULE_U3_GLOBULIN_RELABELED)}
+                WHEN _code_t = '10834-0' AND _is_num AND _unit_t = 'g/L' AND _num_val >= 10.0
                     THEN {quote_literal(RULE_U3_GLOBULIN_CONVERTED)}
                 WHEN _code_t = '33914-3' AND _is_num AND _unit_t = 'mL/min'
                     THEN {quote_literal(RULE_U4_EGFR_RELABELED)}
@@ -567,7 +569,7 @@ def _normalize_observations(
         where_clause="_quarantine_rule IS NULL AND unit_norm_rule IS NOT NULL",
         rule_code_expr="unit_norm_rule",
         action_expr=(
-            f"CASE WHEN unit_norm_rule = {quote_literal(RULE_U4_EGFR_RELABELED)} "
+            f"CASE WHEN unit_norm_rule IN ({quote_literal(RULE_U4_EGFR_RELABELED)}, {quote_literal(RULE_U3_GLOBULIN_RELABELED)}) "
             f"THEN {quote_literal(ACTION_FLAG_KEPT)} "
             f"ELSE {quote_literal(ACTION_NORMALIZED)} END"
         ),
@@ -578,8 +580,10 @@ def _normalize_observations(
             "THEN 'Converted HbA1c from mmol/mol to %' "
             f"WHEN unit_norm_rule = {quote_literal(RULE_U2_UNIT_RELABELED)} "
             "THEN 'Relabeled [iU]/L to U/L' "
+            f"WHEN unit_norm_rule = {quote_literal(RULE_U3_GLOBULIN_RELABELED)} "
+            "THEN 'Relabeled Globulin < 10 from g/L to g/dL' "
             f"WHEN unit_norm_rule = {quote_literal(RULE_U3_GLOBULIN_CONVERTED)} "
-            "THEN 'Converted Globulin from g/dL to g/L' "
+            "THEN 'Converted Globulin >= 10 from g/L to g/dL' "
             f"WHEN unit_norm_rule = {quote_literal(RULE_U4_EGFR_RELABELED)} "
             "THEN 'Relabeled mL/min to mL/min/{1.73_m2}' "
             "ELSE 'Unit normalized' END"
@@ -595,24 +599,6 @@ def _normalize_observations(
         FROM _s3_obs_classified
         WHERE _quarantine_rule IS NULL
         """
-    )
-
-    _append_audit_rows(
-        con,
-        source_table=OBSERVATIONS_SPEC.norm_table,
-        source_file=OBSERVATIONS_SPEC.filename,
-        where_clause=(
-            "TRIM(\"CODE\") = '10834-0' "
-            "AND is_numeric "
-            "AND canonical_unit = 'g/L' "
-            "AND (canonical_value < 10.0 OR canonical_value > 60.0)"
-        ),
-        rule_code_expr=quote_literal(RULE_U3_GLOBULIN_SCALE_SUSPECT),
-        action_expr=quote_literal(ACTION_FLAG_KEPT),
-        column_name_expr=quote_literal("VALUE"),
-        reason_expr=quote_literal(
-            "Globulin g/L value outside plausible 10-60 g/L range; possible source unit-label bug (g/L vs g/dL)"
-        ),
     )
 
     quarantined_s3, norm_rows = con.execute(

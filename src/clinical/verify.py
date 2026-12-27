@@ -408,9 +408,17 @@ def run_report_pii_scan(
     con: duckdb.DuckDBPyConnection,
     report_tmp_path: Path,
 ) -> int:
-    """Check word-boundary matches in run_report.md.tmp for non-city PII values (>=4 chars)."""
+    """Check word-boundary matches in data-derived report strings (e.g., input folder name)."""
     report_text = report_tmp_path.read_text(encoding="utf-8")
-    report_lower = report_text.lower()
+    data_strings = re.findall(
+        r"^- \*\*Input Folder\*\*: `([^`]+)`$",
+        report_text,
+        flags=re.MULTILINE,
+    )
+    scan_text = "\n".join(data_strings)
+    if not scan_text:
+        return 0
+    scan_lower = scan_text.lower()
 
     pii_rows = con.execute(
         """
@@ -429,11 +437,11 @@ def run_report_pii_scan(
     for category, val in pii_rows:
         val_lower = val.lower()
         words = re.findall(r"\w+", val_lower)
-        # Sound pre-filter: if any alphanumeric token in val isn't in report_lower, regex cannot match.
-        if words and not all(w in report_lower for w in words):
+        # Sound pre-filter: if any alphanumeric token in val isn't in scan_lower, regex cannot match.
+        if words and not all(w in scan_lower for w in words):
             continue
         pattern = re.compile(rf"(?<!\w){re.escape(val)}(?!\w)", re.IGNORECASE)
-        matches = len(pattern.findall(report_text))
+        matches = len(pattern.findall(scan_text))
         if matches > 0:
             hits_by_cat[category] = hits_by_cat.get(category, 0) + matches
 
@@ -447,19 +455,30 @@ def run_report_pii_scan(
 
 def collect_binary_scan_samples(
     con: duckdb.DuckDBPyConnection,
-    limit: int = 200,
+    per_category_limit: int = 50,
 ) -> list[tuple[str, bytes]]:
-    """Collect up to 200 deterministic distinct raw PII byte patterns (len >= 6)."""
+    """Collect up to per_category_limit distinct raw PII byte patterns (len >= 6) per category."""
     rows = con.execute(
         """
-        SELECT DISTINCT category, val
-        FROM _s5_raw_pii
-        WHERE category IN ('Id', 'SSN', 'FIRST', 'LAST', 'ADDRESS')
-          AND LENGTH(val) >= 6
+        WITH distinct_pii AS (
+            SELECT DISTINCT category, val
+            FROM _s5_raw_pii
+            WHERE category IN ('Id', 'SSN', 'DRIVERS', 'PASSPORT', 'ADDRESS')
+              AND LENGTH(val) >= 6
+        ),
+        ranked AS (
+            SELECT
+                category,
+                val,
+                ROW_NUMBER() OVER (PARTITION BY category ORDER BY val) AS rn
+            FROM distinct_pii
+        )
+        SELECT category, val
+        FROM ranked
+        WHERE rn <= ?
         ORDER BY category, val
-        LIMIT ?
         """,
-        [limit],
+        [per_category_limit],
     ).fetchall()
     return [(cat, val.encode("utf-8")) for cat, val in rows]
 

@@ -29,7 +29,7 @@ from clinical.config import (
     RULE_U2_UNIT_RELABELED,
     RULE_U3_GLOBULIN_BAD_UNIT,
     RULE_U3_GLOBULIN_CONVERTED,
-    RULE_U3_GLOBULIN_SCALE_SUSPECT,
+    RULE_U3_GLOBULIN_RELABELED,
     RULE_U4_EGFR_BAD_UNIT,
     RULE_U4_EGFR_RELABELED,
     RULE_U5_MISSING_UNIT,
@@ -350,9 +350,9 @@ def test_unit_normalization_u1_through_u5(tmp_path: Path) -> None:
     assert summary.all_accounting_ok
     assert summary.globulin_stats.before_min == pytest.approx(2.5)
     assert summary.globulin_stats.before_max == pytest.approx(28.0)
-    assert summary.globulin_stats.after_min == pytest.approx(25.0)
-    assert summary.globulin_stats.after_max == pytest.approx(28.0)
-    assert summary.globulin_stats.after_unit == "g/L"
+    assert summary.globulin_stats.after_min == pytest.approx(2.5)
+    assert summary.globulin_stats.after_max == pytest.approx(2.8)
+    assert summary.globulin_stats.after_unit == "g/dL"
 
     con = duckdb.connect(str(out_dir / "staging.duckdb"), read_only=True)
     try:
@@ -367,9 +367,12 @@ def test_unit_normalization_u1_through_u5(tmp_path: Path) -> None:
         assert by_row[3][4] == RULE_U1_HBA1C_CONVERTED
         assert by_row[8][3] == "U/L"
         assert by_row[8][4] == RULE_U2_UNIT_RELABELED
-        assert by_row[11][2] == pytest.approx(25.0)
-        assert by_row[11][3] == "g/L"
-        assert by_row[11][4] == RULE_U3_GLOBULIN_CONVERTED
+        assert by_row[10][2] == pytest.approx(2.8)
+        assert by_row[10][3] == "g/dL"
+        assert by_row[10][4] == RULE_U3_GLOBULIN_CONVERTED
+        assert by_row[11][2] == pytest.approx(2.5)
+        assert by_row[11][3] == "g/dL"
+        assert by_row[11][4] is None
         assert by_row[14][3] == "mL/min/{1.73_m2}"
         assert by_row[14][4] == RULE_U4_EGFR_RELABELED
         assert by_row[16][3] == "aaa"
@@ -389,7 +392,7 @@ def test_unit_normalization_u1_through_u5(tmp_path: Path) -> None:
         assert (6, RULE_U1_HBA1C_BAD_UNIT, ACTION_QUARANTINE) in obs_audit
         assert (8, RULE_U2_UNIT_RELABELED, ACTION_NORMALIZED) in obs_audit
         assert (9, RULE_U2_LIVER_BAD_UNIT, ACTION_QUARANTINE) in obs_audit
-        assert (11, RULE_U3_GLOBULIN_CONVERTED, ACTION_NORMALIZED) in obs_audit
+        assert (10, RULE_U3_GLOBULIN_CONVERTED, ACTION_NORMALIZED) in obs_audit
         assert (12, RULE_U3_GLOBULIN_BAD_UNIT, ACTION_QUARANTINE) in obs_audit
         assert (14, RULE_U4_EGFR_RELABELED, ACTION_FLAG_KEPT) in obs_audit
         assert (15, RULE_U4_EGFR_BAD_UNIT, ACTION_QUARANTINE) in obs_audit
@@ -399,16 +402,23 @@ def test_unit_normalization_u1_through_u5(tmp_path: Path) -> None:
         con.close()
 
 
-def test_globulin_scale_suspect_flag(tmp_path: Path) -> None:
+def test_globulin_u3_all_branches(tmp_path: Path) -> None:
+    """F5: Globulin 10834-0 canonical unit is g/dL across all 4 branches."""
     data_dir = tmp_path / "data"
     out_dir = tmp_path / "out"
     data_dir.mkdir()
 
     observations = [
-        # Line 2: Plausible 25.0 g/L -> stays 25.0 g/L, NO suspect flag
-        _observation("P1", obs_date="2020-01-10T00:00:00Z", code="10834-0", value="25.0", units="g/L"),
-        # Line 3: Implausible 2.7 g/L -> stays 2.7 g/L, flagged U3_GLOBULIN_SCALE_SUSPECT
+        # Line 2: g/dL -> keep value 3.1 g/dL, no audit rule
+        _observation("P1", obs_date="2020-01-10T00:00:00Z", code="10834-0", value="3.1", units="g/dL"),
+        # Line 3: g/L and value < 10 -> keep 2.7, set g/dL, log U3_GLOBULIN_RELABELED
         _observation("P1", obs_date="2020-01-11T00:00:00Z", code="10834-0", value="2.7", units="g/L"),
+        # Line 4: g/L and value >= 10 -> divide by 10 (2.5), set g/dL, log U3_GLOBULIN_CONVERTED
+        _observation("P1", obs_date="2020-01-12T00:00:00Z", code="10834-0", value="25.0", units="g/L"),
+        # Line 5: other unit -> quarantine U3_GLOBULIN_BAD_UNIT
+        _observation("P1", obs_date="2020-01-13T00:00:00Z", code="10834-0", value="25.0", units="mg/L"),
+        # Line 6: blank unit -> quarantine U3_GLOBULIN_BAD_UNIT
+        _observation("P1", obs_date="2020-01-14T00:00:00Z", code="10834-0", value="2.7", units=""),
     ]
     _write_all(
         data_dir,
@@ -419,34 +429,30 @@ def test_globulin_scale_suspect_flag(tmp_path: Path) -> None:
     )
     summary = run_phase1(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
     assert summary.all_accounting_ok
+    assert summary.globulin_stats.after_unit == "g/dL"
 
     con = duckdb.connect(str(out_dir / "staging.duckdb"), read_only=True)
     try:
         rows = con.execute(
-            "SELECT source_row_num, canonical_value, canonical_unit FROM norm_observations ORDER BY source_row_num"
+            "SELECT source_row_num, canonical_value, canonical_unit, unit_norm_rule "
+            "FROM norm_observations ORDER BY source_row_num"
         ).fetchall()
         assert rows == [
-            (2, pytest.approx(25.0), "g/L"),
-            (3, pytest.approx(2.7), "g/L"),
+            (2, pytest.approx(3.1), "g/dL", None),
+            (3, pytest.approx(2.7), "g/dL", RULE_U3_GLOBULIN_RELABELED),
+            (4, pytest.approx(2.5), "g/dL", RULE_U3_GLOBULIN_CONVERTED),
         ]
 
-        suspect_rows = con.execute(
-            """
-            SELECT source_row_num, rule_code, action, column_name, reason
-            FROM audit
-            WHERE source_file = 'observations.csv' AND rule_code = ?
-            """,
-            [RULE_U3_GLOBULIN_SCALE_SUSPECT],
-        ).fetchall()
-        assert suspect_rows == [
-            (
-                3,
-                RULE_U3_GLOBULIN_SCALE_SUSPECT,
-                ACTION_FLAG_KEPT,
-                "VALUE",
-                "Globulin g/L value outside plausible 10-60 g/L range; possible source unit-label bug (g/L vs g/dL)",
-            )
-        ]
+        obs_audit = {
+            (r[0], r[1], r[2])
+            for r in con.execute(
+                "SELECT source_row_num, rule_code, action FROM audit WHERE source_file = 'observations.csv'"
+            ).fetchall()
+        }
+        assert (3, RULE_U3_GLOBULIN_RELABELED, ACTION_FLAG_KEPT) in obs_audit
+        assert (4, RULE_U3_GLOBULIN_CONVERTED, ACTION_NORMALIZED) in obs_audit
+        assert (5, RULE_U3_GLOBULIN_BAD_UNIT, ACTION_QUARANTINE) in obs_audit
+        assert (6, RULE_U3_GLOBULIN_BAD_UNIT, ACTION_QUARANTINE) in obs_audit
     finally:
         con.close()
 

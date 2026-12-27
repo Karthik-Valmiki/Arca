@@ -13,7 +13,7 @@ import typer
 import uvicorn
 
 from clinical.api import create_app
-from clinical.config import CLEAN_DB_FILENAME, DEFAULT_OUT_DIR
+from clinical.config import CLEAN_DB_FILENAME, DEFAULT_OUT_DIR, SUPPRESSION_THRESHOLD
 from clinical.ingest import IngestValidationError
 from clinical.pipeline import run_pipeline
 from clinical.privacy import PrivacyError
@@ -43,6 +43,28 @@ def _parse_as_of(as_of: Optional[str]) -> date:
         raise typer.BadParameter(
             f"Impossible calendar date for --as-of: '{as_of}'."
         ) from exc
+
+
+def _mask_funnel_for_output(payload: dict[str, object]) -> dict[str, object]:
+    """Mask cohort counts < SUPPRESSION_THRESHOLD and 1-9 V7 diffs in CLI JSON output."""
+    masked_label = f"<{SUPPRESSION_THRESHOLD}"
+    cf_raw = payload.get("cohort_funnel")
+    for key in ("cohort_funnel", "clean_cohort_funnel", "v7_sensitivity"):
+        section = payload.get(key)
+        if not isinstance(section, dict):
+            continue
+        for step_key, val in list(section.items()):
+            if (
+                key == "v7_sensitivity"
+                and isinstance(cf_raw, dict)
+                and isinstance(cf_raw.get(step_key), int)
+                and isinstance(val, int)
+                and 0 < abs(int(cf_raw[step_key]) - val) < SUPPRESSION_THRESHOLD
+            ):
+                section[step_key] = "Withheld"
+            elif isinstance(val, int) and val < SUPPRESSION_THRESHOLD:
+                section[step_key] = masked_label
+    return payload
 
 
 @app.command()
@@ -87,9 +109,31 @@ def run(
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 
-    typer.echo(json.dumps(asdict(summary), indent=2))
+    typer.echo(json.dumps(_mask_funnel_for_output(asdict(summary)), indent=2))
     if not (summary.all_accounting_ok and summary.cohort_invariance_ok):
         raise typer.Exit(code=1)
+
+
+def _mask_funnel_for_output(payload: dict[str, object]) -> dict[str, object]:
+    """Mask cohort counts < SUPPRESSION_THRESHOLD and 1-9 V7 diffs in CLI JSON output."""
+    masked_label = f"<{SUPPRESSION_THRESHOLD}"
+    cf_raw = payload.get("cohort_funnel")
+    for key in ("cohort_funnel", "clean_cohort_funnel", "v7_sensitivity"):
+        section = payload.get(key)
+        if not isinstance(section, dict):
+            continue
+        for step_key, val in list(section.items()):
+            if (
+                key == "v7_sensitivity"
+                and isinstance(cf_raw, dict)
+                and isinstance(cf_raw.get(step_key), int)
+                and isinstance(val, int)
+                and 0 < abs(int(cf_raw[step_key]) - val) < SUPPRESSION_THRESHOLD
+            ):
+                section[step_key] = "Withheld"
+            elif isinstance(val, int) and val < SUPPRESSION_THRESHOLD:
+                section[step_key] = masked_label
+    return payload
 
 
 @app.command()

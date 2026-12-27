@@ -19,8 +19,13 @@ Start the read-only query server against the prepared database (stop the server 
 uv run clinical serve --db output/clean.duckdb
 ```
 
-- **Researcher Search UI**: `http://127.0.0.1:8000/`
+- **Researcher Search UI**: `http://127.0.0.1:8000/` (includes the `"Load primary research question"` preset)
+- **Research Question Endpoint**: `GET http://127.0.0.1:8000/query/research-question`
 - **Interactive API Docs**: `http://127.0.0.1:8000/docs`
+
+```bash
+curl http://127.0.0.1:8000/query/research-question
+```
 
 ## Architecture
 
@@ -72,9 +77,17 @@ uv run pytest -v
 
 The suite includes end-to-end bad-input and small-cell suppression tests (`T1-T5`), and every `clinical run` writes an aggregate-only verification summary to `output/run_report.md`.
 
+Example bad-input requests against `POST /query/count` and their expected responses:
+
+| Bad Input | Request | Expected Response |
+|---|---|---|
+| SQL injection in operator | `{"lab": {"code": "4548-4", "operator": "> 0 OR 1=1", "value": 5.7}}` | `422` `{"error": "validation_error", "message": "Invalid request payload.", "fields": ["body.lab.operator"]}` (raw input not echoed) |
+| Unknown extra field | `{"diagnosis_code": "44054006", "extra_field": "SECRET_XYZ"}` | `422` `{"error": "validation_error", "message": "Invalid request payload.", "fields": ["body.extra_field"]}` |
+| Small cohort (`< 10` patients) | `{"lab": {"code": "4548-4", "operator": ">", "value": 99.0}}` | `200` `{"suppressed": true, "patient_count": null, "reason": "Count withheld to protect patient privacy."}` |
+
 ## Documentation
 
-See [DESIGN_AND_AI_LOG.md](DESIGN_AND_AI_LOG.md) for architecture rationale, multi-query differencing defense, known limitations, and the AI usage log.
+See [DESIGN_AND_AI_LOG.md](DESIGN_AND_AI_LOG.md) for architecture rationale, multi-query differencing defense, known limitations, and the AI usage log, and [DEMO.md](DEMO.md) for a walkthrough script.
 
 ## Data & Privacy Notice
 

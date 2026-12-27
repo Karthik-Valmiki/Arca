@@ -18,6 +18,7 @@ from clinical.config import (
     MEDICATIONS_SPEC,
     OBSERVATIONS_SPEC,
     PATIENTS_SPEC,
+    SUPPRESSION_THRESHOLD,
     quote_literal,
 )
 
@@ -260,7 +261,20 @@ def build_clean_staging_db(
         """
     )
 
-    # 2. clean_out.conditions
+    # 2. clean_out.conditions (keep DESCRIPTION only when held by >= SUPPRESSION_THRESHOLD patients)
+    con.execute(
+        f"""
+        CREATE TEMP TABLE _s4_cond_desc_allow AS
+        SELECT "CODE" AS code, "DESCRIPTION" AS description
+        FROM {CONDITIONS_SPEC.norm_table}
+        WHERE "CODE" IS NOT NULL
+          AND "DESCRIPTION" IS NOT NULL
+          AND TRIM("DESCRIPTION") != ''
+        GROUP BY "CODE", "DESCRIPTION"
+        HAVING COUNT(DISTINCT TRIM("PATIENT")) >= ?
+        """,
+        [SUPPRESSION_THRESHOLD],
+    )
     c_start = _shift_date_sql("c.start_date", "ps.shift_days", shift_dates)
     c_stop = _shift_date_sql("c.stop_date", "ps.shift_days", shift_dates)
     c_age = _age_at_event_sql("pb.birth_date", "c.start_date")
@@ -271,13 +285,15 @@ def build_clean_staging_db(
             pt.token AS patient_token,
             et.token AS encounter_token,
             c."CODE" AS code,
-            c."DESCRIPTION" AS description,
+            CASE WHEN cd.code IS NOT NULL THEN c."DESCRIPTION" ELSE NULL END AS description,
             {c_start} AS start_date,
             {c_stop} AS stop_date,
             {c_age} AS age_at_event
         FROM {CONDITIONS_SPEC.norm_table} c
         JOIN _s4_tok_patient pt ON TRIM(c."PATIENT") = pt.raw_val
         JOIN _s4_patient_births pb ON TRIM(c."PATIENT") = pb.raw_id
+        LEFT JOIN _s4_cond_desc_allow cd
+               ON c."CODE" = cd.code AND c."DESCRIPTION" = cd.description
         LEFT JOIN _s4_tok_encounter et ON NULLIF(TRIM(c."ENCOUNTER"), '') = et.raw_val
         LEFT JOIN _s4_patient_shifts ps ON TRIM(c."PATIENT") = ps.raw_id
         ORDER BY
@@ -322,7 +338,20 @@ def build_clean_staging_db(
         """
     )
 
-    # 4. clean_out.observations
+    # 4. clean_out.observations (keep DESCRIPTION only when held by >= SUPPRESSION_THRESHOLD patients)
+    con.execute(
+        f"""
+        CREATE TEMP TABLE _s4_obs_desc_allow AS
+        SELECT "CODE" AS code, "DESCRIPTION" AS description
+        FROM {OBSERVATIONS_SPEC.norm_table}
+        WHERE "CODE" IS NOT NULL
+          AND "DESCRIPTION" IS NOT NULL
+          AND TRIM("DESCRIPTION") != ''
+        GROUP BY "CODE", "DESCRIPTION"
+        HAVING COUNT(DISTINCT TRIM("PATIENT")) >= ?
+        """,
+        [SUPPRESSION_THRESHOLD],
+    )
     o_date = _shift_date_sql("o.obs_date", "ps.shift_days", shift_dates)
     o_age = _age_at_event_sql("pb.birth_date", "o.obs_date")
     con.execute(
@@ -332,7 +361,7 @@ def build_clean_staging_db(
             pt.token AS patient_token,
             et.token AS encounter_token,
             o."CODE" AS code,
-            o."DESCRIPTION" AS description,
+            CASE WHEN od.code IS NOT NULL THEN o."DESCRIPTION" ELSE NULL END AS description,
             o."TYPE" AS type,
             o.is_numeric,
             o.canonical_value,
@@ -343,6 +372,8 @@ def build_clean_staging_db(
         FROM {OBSERVATIONS_SPEC.norm_table} o
         JOIN _s4_tok_patient pt ON TRIM(o."PATIENT") = pt.raw_val
         JOIN _s4_patient_births pb ON TRIM(o."PATIENT") = pb.raw_id
+        LEFT JOIN _s4_obs_desc_allow od
+               ON o."CODE" = od.code AND o."DESCRIPTION" = od.description
         LEFT JOIN _s4_tok_encounter et ON NULLIF(TRIM(o."ENCOUNTER"), '') = et.raw_val
         LEFT JOIN _s4_patient_shifts ps ON TRIM(o."PATIENT") = ps.raw_id
         ORDER BY
