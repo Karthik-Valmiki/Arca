@@ -11,6 +11,7 @@ from clinical.config import (
     DROPPED_MED_COST_AND_REASON_COLUMNS,
     DROPPED_PATIENT_COST_COLUMNS,
     RUN_REPORT_TMP_FILENAME,
+    SUPPRESSION_THRESHOLD,
 )
 
 if TYPE_CHECKING:
@@ -50,6 +51,19 @@ def _fmt_num(value: float | None) -> str:
     if value is None:
         return "N/A"
     return f"{value:.4g}"
+
+
+def _fmt_cohort_count(value: int) -> str:
+    if value < SUPPRESSION_THRESHOLD:
+        return f"<{SUPPRESSION_THRESHOLD}"
+    return f"{value:,}"
+
+
+def _fmt_funnel_pair(all_val: int, v7_val: int) -> tuple[str, str]:
+    left = _fmt_cohort_count(all_val)
+    if 0 < abs(all_val - v7_val) < SUPPRESSION_THRESHOLD:
+        return left, "Withheld"
+    return left, _fmt_cohort_count(v7_val)
 
 
 def render_run_report(summary: RunSummary) -> str:
@@ -152,6 +166,13 @@ def render_run_report(summary: RunSummary) -> str:
 
     cf = summary.cohort_funnel
     v7 = summary.v7_sensitivity
+    s1_l, s1_r = _fmt_funnel_pair(cf.step1_diabetes_patients, v7.step1_diabetes_patients)
+    s2_l, s2_r = _fmt_funnel_pair(cf.step2_with_metformin, v7.step2_with_metformin)
+    s3_l, s3_r = _fmt_funnel_pair(cf.step3_adult_at_first_metformin, v7.step3_adult_at_first_metformin)
+    s4_l, s4_r = _fmt_funnel_pair(
+        cf.step4_hba1c_gt_5_7_after_first_metformin,
+        v7.step4_hba1c_gt_5_7_after_first_metformin,
+    )
     lines.extend(
         [
             "",
@@ -159,10 +180,10 @@ def render_run_report(summary: RunSummary) -> str:
             "",
             "| Cohort Step | All `norm_*` Rows | Excluding `V7A_POST_DEATH_START` |",
             "|---|---:|---:|",
-            f"| Step 1: Condition `44054006` (any date) | {cf.step1_diabetes_patients:,} | {v7.step1_diabetes_patients:,} |",
-            f"| Step 2: + Any `metformin` ingredient | {cf.step2_with_metformin:,} | {v7.step2_with_metformin:,} |",
-            f"| Step 3: + Exact age `>= 18` at first metformin | {cf.step3_adult_at_first_metformin:,} | {v7.step3_adult_at_first_metformin:,} |",
-        f"| Step 4: + HbA1c `4548-4 > 5.7%` strictly after first metformin | {cf.step4_hba1c_gt_5_7_after_first_metformin:,} | {v7.step4_hba1c_gt_5_7_after_first_metformin:,} |",
+            f"| Step 1: Condition `44054006` (any date) | {s1_l} | {s1_r} |",
+            f"| Step 2: + Any `metformin` ingredient | {s2_l} | {s2_r} |",
+            f"| Step 3: + Exact age `>= 18` at first metformin | {s3_l} | {s3_r} |",
+        f"| Step 4: + HbA1c `4548-4 > 5.7%` strictly after first metformin | {s4_l} | {s4_r} |",
         "",
         "## 8. Privacy & Verification (`S4` / `S5`)",
         "",

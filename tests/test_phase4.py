@@ -689,5 +689,57 @@ def test_f2_report_scan_ignores_template_and_catches_folder_surname(tmp_path: Pa
         run_pipeline(data_dir=surname_dir, out_dir=out_bad, as_of_date=AS_OF)
 
 
+def test_f3_under_10_masked_in_report_and_cli(tmp_path: Path) -> None:
+    """F3: Counts < 10 are masked as <10 in run_report.md and CLI JSON, and 1-9 diffs withhold col 2."""
+    data_dir = tmp_path / "data_8"
+    out_dir = tmp_path / "out_8"
+    data_dir.mkdir()
+    patients = [_patient(f"P{i:03d}", birthdate="1980-01-01") for i in range(1, 9)]
+    _write_all(
+        data_dir,
+        patients,
+        [_condition(f"P{i:03d}") for i in range(1, 9)],
+        [_medication(f"P{i:03d}") for i in range(1, 9)],
+        [_observation(f"P{i:03d}") for i in range(1, 9)],
+    )
+
+    res = runner.invoke(
+        cli_app,
+        ["run", "--data", str(data_dir), "--out", str(out_dir), "--as-of", "2026-12-28"],
+    )
+    assert res.exit_code == 0
+    import json
+
+    cli_payload = json.loads(res.output)
+    for key in ("cohort_funnel", "clean_cohort_funnel", "v7_sensitivity"):
+        assert all(v == "<10" for v in cli_payload[key].values())
+
+    report_text = (out_dir / "run_report.md").read_text(encoding="utf-8")
+    section_7 = report_text.split("## 7.")[1].split("## 8.")[0]
+    assert "<10" in section_7
+    assert "| 8 |" not in section_7
+
+    # 12 qualifying patients, 2 with post-death observation (diff = 2 in 1..9 -> col 2 withheld)
+    data_diff = tmp_path / "data_diff"
+    out_diff = tmp_path / "out_diff"
+    data_diff.mkdir()
+    patients_diff = [
+        _patient(f"P{i:03d}", birthdate="1980-01-01")
+        | ({"DEATHDATE": "2020-01-15"} if i <= 2 else {})
+        for i in range(1, 13)
+    ]
+    _write_all(
+        data_diff,
+        patients_diff,
+        [_condition(f"P{i:03d}", start="2020-01-01") for i in range(1, 13)],
+        [_medication(f"P{i:03d}", start="2020-01-01T08:00:00Z") for i in range(1, 13)],
+        [_observation(f"P{i:03d}", obs_date="2020-02-01T09:00:00Z") for i in range(1, 13)],
+    )
+    run_pipeline(data_dir=data_diff, out_dir=out_diff, as_of_date=AS_OF)
+    diff_report = (out_diff / "run_report.md").read_text(encoding="utf-8")
+    assert "| Step 4: + HbA1c `4548-4 > 5.7%` strictly after first metformin | 12 | Withheld |" in diff_report
+
+
+
 
 
