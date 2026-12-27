@@ -19,3 +19,7 @@ Used AI to explore options for S4/S5 de-identification and the atomic swap. Reje
 ## 2026-12-28 - Phase 4
 
 Used AI to scaffold Pydantic v2 strict schemas (`extra="forbid"`), parameterized DuckDB cohort CTEs, and FastAPI lifecycle/exception handlers. Verified in DuckDB 2.0.1 that `config={"enable_external_access": "false"}` works cleanly on `read_only=True` connections and propagates to `.cursor()`. Added `httpx` to dev dependencies for Starlette/FastAPI `TestClient` and used plain `def` route handlers so synchronous DuckDB queries execute in FastAPI's worker threadpool without blocking the asyncio loop.
+
+## 2026-12-28
+AI Hallucinated and it came up with exposing lot of internal details to the user, so made a strict review to remove those unnecessary fields from the response and abstracted interanl details clearly
+

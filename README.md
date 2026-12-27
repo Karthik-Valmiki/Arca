@@ -1,6 +1,10 @@
-# Mini Clinical Data Platform
+# Arca
 
-Vectorized clinical ELT pipeline (`DuckDB` + `Python`) with strict CSV validation, unit/drug normalization, HMAC-SHA256 de-identification, deterministic date shifting, multi-layer PII verification, and a read-only `FastAPI` aggregate query service.
+Privacy-preserving clinical cohort platform (`DuckDB` + `Python`) with strict CSV validation, unit/drug normalization, HMAC-SHA256 de-identification, deterministic date shifting, multi-layer PII verification, a minimalist researcher search page, and a read-only `FastAPI` aggregate query service.
+
+## Architecture
+
+![Arca Architecture](assets/dumroo_SVG.svg)
 
 ## Prerequisites
 
@@ -23,10 +27,10 @@ uv run clinical run --data .
 
 Optional flags:
 
-- `--out <dir>` — output directory (default: `./output`)
-- `--as-of YYYY-MM-DD` — reference date for future-date validation (default: today's local date)
-- `--secret-file <path>` — path to HMAC secret file (overrides auto-generated `<out>/.hmac_secret`; `CLINICAL_HMAC_SECRET` env var takes top precedence)
-- `--shift-dates / --no-shift-dates` — deterministic per-patient date shifting (`-180..+180`, never `0`; default: `--shift-dates`)
+- `--out <dir>`: output directory (default: `./output`)
+- `--as-of YYYY-MM-DD`: reference date for future-date validation (default: today's local date)
+- `--secret-file <path>`: path to HMAC secret file (overrides auto-generated `<out>/.hmac_secret`; `CLINICAL_HMAC_SECRET` env var takes top precedence)
+- `--shift-dates / --no-shift-dates`: deterministic per-patient date shifting (`-180..+180`, never `0`; default: `--shift-dates`)
 
 ## Launch the Read-Only Query API
 
@@ -36,8 +40,10 @@ Start the FastAPI server against `output/clean.duckdb` (stop the server before r
 uv run clinical serve --db output/clean.duckdb
 ```
 
+- **Researcher Search Interface**: `http://127.0.0.1:8000/`
 - **Swagger UI**: `http://127.0.0.1:8000/docs`
 - **Endpoints**:
+  - `GET /`
   - `GET /health`
   - `GET /audit/summary`
   - `POST /query/count`
@@ -51,12 +57,8 @@ Run the full test suite:
 uv run pytest -v
 ```
 
-Run the `T1–T5` bad-input & suppression suite specifically:
+Run the `T1-T5` bad-input & suppression suite specifically:
 
 ```bash
 uv run pytest tests/test_phase4.py -k "bad_input" -v
 ```
-
-## Data Hygiene
-
-**Never** upload or commit raw CSV files, `*.duckdb`, `*.duckdb.wal`, or `.hmac_secret`. All of these are ignored in `.gitignore`.
