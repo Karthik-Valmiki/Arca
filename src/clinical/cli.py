@@ -10,8 +10,10 @@ from pathlib import Path
 from typing import Optional
 
 import typer
+import uvicorn
 
-from clinical.config import DEFAULT_OUT_DIR
+from clinical.api import create_app
+from clinical.config import CLEAN_DB_FILENAME, DEFAULT_OUT_DIR
 from clinical.ingest import IngestValidationError
 from clinical.pipeline import run_pipeline
 from clinical.privacy import PrivacyError
@@ -88,3 +90,28 @@ def run(
     typer.echo(json.dumps(asdict(summary), indent=2))
     if not (summary.all_accounting_ok and summary.cohort_invariance_ok):
         raise typer.Exit(code=1)
+
+
+@app.command()
+def serve(
+    db: Path = typer.Option(
+        DEFAULT_OUT_DIR / CLEAN_DB_FILENAME,
+        "--db",
+        help="Path to clean.duckdb (defaults to ./output/clean.duckdb).",
+    ),
+    host: str = typer.Option(
+        "127.0.0.1",
+        "--host",
+        help="Bind host for the API server.",
+    ),
+    port: int = typer.Option(
+        8000,
+        "--port",
+        help="Bind port for the API server.",
+    ),
+) -> None:
+    """Serve the read-only Clinical Query API (Swagger UI at /docs)."""
+    if not db.is_file():
+        typer.echo(f"Error: Database file not found: {db}", err=True)
+        raise typer.Exit(code=1)
+    uvicorn.run(create_app(db), host=host, port=port)

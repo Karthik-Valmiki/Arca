@@ -19,3 +19,4 @@ __pycache__/
 output/
 artifacts/
 run_report.md
+temp*.md

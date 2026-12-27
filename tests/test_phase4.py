@@ -1,0 +1,473 @@
+"""Phase 4 unit and integration tests for T1-T5 bad inputs, schemas, API, and concurrency."""
+
+from __future__ import annotations
+
+import csv
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from pathlib import Path
+
+import duckdb
+import pytest
+from fastapi.testclient import TestClient
+from typer.testing import CliRunner
+
+import clinical.config as clinical_config
+from clinical.api import create_app
+from clinical.cli import app as cli_app
+from clinical.config import (
+    CONDITIONS_SPEC,
+    MEDICATIONS_SPEC,
+    OBSERVATIONS_SPEC,
+    PATIENTS_SPEC,
+    RULE_U1_HBA1C_BAD_UNIT,
+    RULE_U1_HBA1C_CONVERTED,
+    RULE_V3_ORPHAN_PATIENT,
+    RULE_V4_INVALID_DATE,
+)
+from clinical.pipeline import run_pipeline
+
+AS_OF = date(2026, 12, 28)
+runner = CliRunner()
+
+
+def _patient(pid: str, birthdate: str = "1980-01-01") -> dict[str, str]:
+    row = {col: "" for col in PATIENTS_SPEC.required_columns}
+    row.update(
+        {
+            "Id": pid,
+            "BIRTHDATE": birthdate,
+            "SSN": f"999-{pid[-4:].zfill(4)}",
+            "FIRST": f"First{pid}",
+            "LAST": f"Last{pid}",
+            "GENDER": "F",
+        }
+    )
+    return row
+
+
+def _condition(
+    pid: str,
+    start: str = "2020-01-01",
+    code: str = "44054006",
+) -> dict[str, str]:
+    return {
+        "START": start,
+        "STOP": "",
+        "PATIENT": pid,
+        "ENCOUNTER": f"ENC_{pid}",
+        "CODE": code,
+        "DESCRIPTION": "Diabetes",
+    }
+
+
+def _medication(
+    pid: str,
+    start: str = "2020-01-01T10:00:00Z",
+    code: str = "860975",
+    description: str = "24 HR Metformin hydrochloride 500 MG Extended Release Oral Tablet",
+) -> dict[str, str]:
+    return {
+        "START": start,
+        "STOP": "",
+        "PATIENT": pid,
+        "PAYER": "PAY_1",
+        "ENCOUNTER": f"ENC_{pid}",
+        "CODE": code,
+        "DESCRIPTION": description,
+        "BASE_COST": "10.0",
+        "PAYER_COVERAGE": "5.0",
+        "DISPENSES": "1",
+        "TOTALCOST": "10.0",
+        "REASONCODE": "",
+        "REASONDESCRIPTION": "",
+    }
+
+
+def _observation(
+    pid: str,
+    obs_date: str = "2020-02-01T09:00:00Z",
+    code: str = "4548-4",
+    value: str = "6.5",
+    units: str = "%",
+    obs_type: str = "numeric",
+) -> dict[str, str]:
+    return {
+        "DATE": obs_date,
+        "PATIENT": pid,
+        "ENCOUNTER": f"ENC_{pid}",
+        "CODE": code,
+        "DESCRIPTION": "HbA1c",
+        "VALUE": value,
+        "UNITS": units,
+        "TYPE": obs_type,
+    }
+
+
+def _write_csv(path: Path, columns: tuple[str, ...], rows: list[dict[str, str]]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(columns))
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(row)
+
+
+def _write_all(
+    data_dir: Path,
+    patients: list[dict[str, str]],
+    conditions: list[dict[str, str]],
+    medications: list[dict[str, str]],
+    observations: list[dict[str, str]],
+) -> None:
+    _write_csv(data_dir / PATIENTS_SPEC.filename, PATIENTS_SPEC.required_columns, patients)
+    _write_csv(data_dir / CONDITIONS_SPEC.filename, CONDITIONS_SPEC.required_columns, conditions)
+    _write_csv(data_dir / MEDICATIONS_SPEC.filename, MEDICATIONS_SPEC.required_columns, medications)
+    _write_csv(data_dir / OBSERVATIONS_SPEC.filename, OBSERVATIONS_SPEC.required_columns, observations)
+
+
+def _build_api_fixture(tmp_path: Path) -> Path:
+    """Create a 12-patient synthetic clean.duckdb where 10 qualify for research question."""
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+
+    patients = [_patient(f"P{i:03d}", birthdate="1980-01-01") for i in range(1, 12)]
+    # P012 is age 17 on first metformin (2020-01-01) -> excluded from min_age >= 18
+    patients.append(_patient("P012", birthdate="2002-06-01"))
+
+    conditions = [_condition(f"P{i:03d}", start="2019-01-01") for i in range(1, 13)]
+    medications = [_medication(f"P{i:03d}", start="2020-01-01T08:00:00Z") for i in range(1, 13)]
+
+    observations = []
+    # P001..P010 qualify (> 5.7% strictly after 2020-01-01); P001 uses 48 mmol/mol (~6.543%)
+    observations.append(
+        _observation("P001", obs_date="2020-02-01T09:00:00Z", value="48", units="mmol/mol")
+    )
+    for i in range(2, 11):
+        observations.append(
+            _observation(
+                f"P{i:03d}",
+                obs_date="2020-02-01T09:00:00Z",
+                value=str(6.0 + i * 0.1),
+                units="%",
+            )
+        )
+    # P011 has HbA1c on exact same day as first metformin -> excluded by strict >
+    observations.append(
+        _observation("P011", obs_date="2020-01-01T23:00:00Z", value="7.2", units="%")
+    )
+    # P012 is under 18 -> excluded by min_age >= 18
+    observations.append(
+        _observation("P012", obs_date="2020-02-01T09:00:00Z", value="7.2", units="%")
+    )
+    # Non-numeric observation on P001 -> must be ignored by numeric lab filter
+    observations.append(
+        _observation(
+            "P001",
+            obs_date="2020-03-01T09:00:00Z",
+            code="9999-9",
+            value="999",
+            units="score",
+            obs_type="text",
+        )
+    )
+
+    _write_all(data_dir, patients, conditions, medications, observations)
+    summary = run_pipeline(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
+    assert summary.all_accounting_ok
+    return out_dir / "clean.duckdb"
+
+
+def test_bad_input_suite_t1_through_t5(tmp_path: Path) -> None:
+    """T1-T5 bad-input & suppression suite."""
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+
+    # 10 valid patients (P001..P010) + 1 bad patient row? No, T1-T4 in child tables + T5 suppression
+    patients = [_patient(f"P{i:03d}", birthdate="1980-01-01") for i in range(1, 11)]
+    conditions = [_condition(f"P{i:03d}", start="2020-01-01") for i in range(1, 11)]
+    # T3: invalid calendar date 2025-02-30 -> V4 quarantine
+    conditions.append(_condition("P001", start="2025-02-30"))
+    # T4: unknown PATIENT -> V3 quarantine
+    conditions.append(_condition("P_UNKNOWN_999", start="2020-05-01"))
+
+    medications = [_medication(f"P{i:03d}", start="2020-01-01T08:00:00Z") for i in range(1, 11)]
+
+    observations = [
+        # T1: 48 mmol/mol -> converted to ~6.543% (U1_HBA1C_CONVERTED)
+        _observation("P001", obs_date="2020-02-01T09:00:00Z", value="48", units="mmol/mol"),
+    ]
+    for i in range(2, 11):
+        # P010 gets value 9.2 so narrow query > 9.0 matches exactly 1 patient (T5)
+        val = "9.2" if i == 10 else "6.4"
+        observations.append(
+            _observation(f"P{i:03d}", obs_date="2020-02-01T09:00:00Z", value=val, units="%")
+        )
+    # T2: HbA1c with unit mg/dL -> U1_HBA1C_BAD_UNIT quarantine
+    observations.append(
+        _observation("P002", obs_date="2020-03-01T09:00:00Z", value="120", units="mg/dL")
+    )
+
+    _write_all(data_dir, patients, conditions, medications, observations)
+    summary = run_pipeline(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
+    assert summary.all_accounting_ok
+
+    audit_map = {
+        (a.source_file, a.rule_code, a.action): a.count for a in summary.audit_summary
+    }
+    # T1, T2, T3, T4 verified in audit
+    assert audit_map[("observations.csv", RULE_U1_HBA1C_CONVERTED, "NORMALIZED")] == 1
+    assert audit_map[("observations.csv", RULE_U1_HBA1C_BAD_UNIT, "QUARANTINE")] == 1
+    assert audit_map[("conditions.csv", RULE_V4_INVALID_DATE, "QUARANTINE")] == 1
+    assert audit_map[("conditions.csv", RULE_V3_ORPHAN_PATIENT, "QUARANTINE")] == 1
+
+    # Verify T1 converted value in clean.duckdb (~6.543)
+    con = duckdb.connect(str(out_dir / "clean.duckdb"), read_only=True)
+    try:
+        vals = sorted(
+            r[0]
+            for r in con.execute(
+                "SELECT canonical_value FROM observations WHERE code = '4548-4'"
+            ).fetchall()
+        )
+        assert any(abs(v - (0.09148 * 48 + 2.152)) < 1e-6 for v in vals)
+    finally:
+        con.close()
+
+    app = create_app(out_dir / "clean.duckdb")
+    with TestClient(app) as client:
+        # T1 counted in > 5.7% -> all 10 patients match
+        r_all = client.post(
+            "/query/count",
+            json={
+                "lab": {
+                    "code": "4548-4",
+                    "operator": ">",
+                    "value": 5.7,
+                    "unit": "%",
+                }
+            },
+        )
+        assert r_all.status_code == 200
+        assert r_all.json() == {"suppressed": False, "patient_count": 10, "reason": None}
+
+        # T5: narrow query matching 1 patient -> suppressed
+        r_one = client.post(
+            "/query/count",
+            json={"lab": {"code": "4548-4", "operator": ">", "value": 9.0, "unit": "%"}},
+        )
+        assert r_one.status_code == 200
+        body_one = r_one.json()
+        assert body_one["suppressed"] is True
+        assert body_one["patient_count"] is None
+        assert body_one["reason"]
+
+        # 0 matches -> exact same JSON body as 1 match
+        r_zero = client.post(
+            "/query/count",
+            json={"lab": {"code": "4548-4", "operator": ">", "value": 99.0, "unit": "%"}},
+        )
+        assert r_zero.status_code == 200
+        assert r_zero.json() == body_one
+
+        # 9 matches -> exact same JSON body as 0 and 1
+        r_nine = client.post(
+            "/query/count",
+            json={"lab": {"code": "4548-4", "operator": "<", "value": 9.0, "unit": "%"}},
+        )
+        assert r_nine.status_code == 200
+        assert r_nine.json() == body_one
+
+
+def test_research_question_filters_and_min_age_precedence(tmp_path: Path) -> None:
+    db_path = _build_api_fixture(tmp_path)
+    app = create_app(db_path)
+
+    with TestClient(app) as client:
+        rq = client.get("/query/research-question")
+        assert rq.status_code == 200
+        rq_data = rq.json()
+        assert rq_data["result"] == {
+            "suppressed": False,
+            "patient_count": 10,
+            "reason": None,
+        }
+
+        # diagnosis_code-only (12 patients: 11 age >= 18 at diagnosis, P012 age 16 at 2019-01-01)
+        r_diag = client.post(
+            "/query/count",
+            json={"diagnosis_code": "44054006", "min_age": 18},
+        )
+        assert r_diag.status_code == 200
+        assert r_diag.json()["patient_count"] == 11
+
+        # drug_ingredient-only
+        r_drug = client.post(
+            "/query/count",
+            json={"drug_ingredient": "Metformin", "min_age": 18},
+        )
+        assert r_drug.status_code == 200
+        assert r_drug.json()["patient_count"] == 11
+
+        # lab-only (non-numeric code 9999-9 ignored -> suppressed with 0 matches)
+        r_nonnum = client.post(
+            "/query/count",
+            json={"lab": {"code": "9999-9", "operator": ">", "value": 0}},
+        )
+        assert r_nonnum.status_code == 200
+        assert r_nonnum.json()["suppressed"] is True
+
+        # lab-only matching P001..P011 (11 patients age >= 18 on obs_date)
+        r_lab = client.post(
+            "/query/count",
+            json={"lab": {"code": "4548-4", "operator": ">", "value": 5.7}, "min_age": 18},
+        )
+        assert r_lab.status_code == 200
+        assert r_lab.json()["patient_count"] == 11
+
+
+def test_schema_validation_allowlist_and_sanitized_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = _build_api_fixture(tmp_path)
+    app = create_app(db_path)
+
+    with TestClient(app) as client:
+        # Extra unknown field with sentinel -> 422 and sentinel NOT echoed
+        r_extra = client.post(
+            "/query/count",
+            json={"diagnosis_code": "44054006", "extra_field": "SECRET_SENTINEL_XYZ"},
+        )
+        assert r_extra.status_code == 422
+        assert "SECRET_SENTINEL_XYZ" not in r_extra.text
+        assert r_extra.json()["error"] == "validation_error"
+
+        # SQL injection attempt in operator -> 422 and not echoed
+        r_op = client.post(
+            "/query/count",
+            json={
+                "lab": {
+                    "code": "4548-4",
+                    "operator": "> 0 OR 1=1",
+                    "value": 5.7,
+                }
+            },
+        )
+        assert r_op.status_code == 422
+        assert "OR 1=1" not in r_op.text
+
+        # after_first_drug=true without drug_ingredient -> 422
+        r_dep = client.post(
+            "/query/count",
+            json={
+                "diagnosis_code": "44054006",
+                "lab": {
+                    "code": "4548-4",
+                    "operator": ">",
+                    "value": 5.7,
+                    "after_first_drug": True,
+                },
+            },
+        )
+        assert r_dep.status_code == 422
+
+        # Empty body {} -> 422
+        r_empty = client.post("/query/count", json={})
+        assert r_empty.status_code == 422
+
+        # Non-finite float rejected -> 422
+        r_nan = client.post(
+            "/query/count",
+            content='{"lab": {"code": "4548-4", "operator": ">", "value": NaN}}',
+            headers={"Content-Type": "application/json"},
+        )
+        assert r_nan.status_code == 422
+
+        # 404 sanitized HTTP error
+        r_404 = client.get("/nonexistent-route")
+        assert r_404.status_code == 404
+        assert r_404.json() == {"error": "http_error", "message": "Request failed."}
+
+        # STRICT_VALUE_ALLOWLIST toggle
+        monkeypatch.setattr(clinical_config, "STRICT_VALUE_ALLOWLIST", True)
+        r_bad_age = client.post(
+            "/query/count",
+            json={"diagnosis_code": "44054006", "min_age": 19},
+        )
+        assert r_bad_age.status_code == 422
+
+        r_bad_thresh = client.post(
+            "/query/count",
+            json={"lab": {"code": "4548-4", "operator": ">", "value": 5.8}},
+        )
+        assert r_bad_thresh.status_code == 422
+
+        r_allowed = client.post(
+            "/query/count",
+            json={
+                "diagnosis_code": "44054006",
+                "min_age": 18,
+                "lab": {"code": "4548-4", "operator": ">", "value": 5.7},
+            },
+        )
+        assert r_allowed.status_code == 200
+
+
+def test_health_audit_missing_db_and_concurrency(tmp_path: Path) -> None:
+    db_path = _build_api_fixture(tmp_path)
+
+    # Missing DB causes startup failure and CLI serve fail-fast
+    missing_db = tmp_path / "missing.duckdb"
+    with pytest.raises(FileNotFoundError):
+        with TestClient(create_app(missing_db)):
+            pass
+
+    res_cli = runner.invoke(cli_app, ["serve", "--db", str(missing_db)])
+    assert res_cli.exit_code != 0
+    assert "not found" in res_cli.output.lower()
+
+    app = create_app(db_path)
+    with TestClient(app) as client:
+        h = client.get("/health")
+        assert h.status_code == 200
+        assert h.json() == {
+            "status": "ok",
+            "database_ready": True,
+            "dates_shifted": True,
+            "as_of": "2026-12-28",
+        }
+
+        a = client.get("/audit/summary")
+        assert a.status_code == 200
+        a_json = a.json()
+        assert "source_row_num" not in a.text
+        assert "patient_token" not in a.text
+        assert a_json["run_metadata"]["as_of"] == "2026-12-28"
+
+        # 12 concurrent requests against the same TestClient
+        payload = {
+            "diagnosis_code": "44054006",
+            "drug_ingredient": "metformin",
+            "min_age": 18,
+            "lab": {
+                "code": "4548-4",
+                "operator": ">",
+                "value": 5.7,
+                "unit": "%",
+                "after_first_drug": True,
+            },
+        }
+
+        def _hit(_: int):
+            resp = client.post("/query/count", json=payload)
+            return resp.status_code, resp.json()
+
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            results = list(pool.map(_hit, range(12)))
+
+        assert all(status == 200 for status, _ in results)
+        assert all(
+            body == {"suppressed": False, "patient_count": 10, "reason": None}
+            for _, body in results
+        )

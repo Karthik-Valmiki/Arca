@@ -13,6 +13,17 @@ RUN_REPORT_FILENAME = "run_report.md"
 RUN_REPORT_TMP_FILENAME = "run_report.md.tmp"
 DEFAULT_OUT_DIR = Path("output")
 
+# Phase 4 API privacy & allowlist configuration (single-line toggleable)
+SUPPRESSION_THRESHOLD = 10
+STRICT_VALUE_ALLOWLIST = False
+QUERY_ALLOWLIST: dict[str, object] = {
+    "min_ages": (0, 18, 40, 65),
+    "lab_thresholds": {
+        "4548-4": (5.7, 6.5, 7.0, 9.0),
+    },
+    "operators": (">", ">=", "<", "<="),
+}
+
 # Explicit Phase 3 drop lists (single-line toggleable)
 DROPPED_DEMOGRAPHIC_COLUMNS: tuple[str, ...] = (
     "MARITAL",

@@ -1,18 +1,21 @@
-markdown
 # AI Usage Log
 
 ## 2026-12-27 - Phase 1
 
-I asked AI to put together the initial DuckDB `read_csv` query for data ingestion. It put `preserve_insertion_order = true` directly inside the `read_csv()` function, which threw a Binder Error in DuckDB 2.0.1. I pulled that flag out and ran `SET preserve_insertion_order = true;` at the connection level before calling `read_csv`.
+Generated initial DuckDB `read_csv` ingestion boilerplate using AI. Code review caught `preserve_insertion_order = true` passed as a function argument, which raises a Binder Error in DuckDB 2.0.1. Moved it to a connection-level `SET preserve_insertion_order = true;` statement prior to ingestion.
 
-Used AI to configure `store_rejects = true` with the default `auto_detect` behavior. When I ran it against tiny unit-test CSVs with lots of broken rows, the CSV sniffer crashed with an error. I ended up turning off `auto_detect` completely and passing explicit `VARCHAR` column mappings pulled from the validated header row instead.
+Used AI to scaffold `store_rejects = true` with default `auto_detect` enabled. Unit tests with small, high-error-ratio CSVs triggered sniffer crashes. Disabled `auto_detect` and enforced an explicit `VARCHAR` schema map derived from the validated header row.
 
-Had AI draft the `INSERT` query to log reject metadata into the audit table. It treated `error_type` like a normal `VARCHAR`, even though DuckDB stores it as an `ENUM`. While testing edge cases, I also noticed that an unclosed quote at the very end of a file swallows trailing lines. I added an explicit `CAST(error_type AS VARCHAR)`, verified how mid-line quote errors behave, and just documented the EOF quote quirk in the design doc.
+Drafted the reject-logging `INSERT` statement for the `audit` table with AI. Adjusted `error_type` handling with an explicit `CAST(error_type AS VARCHAR)` since DuckDB stores it as an `ENUM`. Edge-case testing also confirmed that unclosed EOF quotes swallow trailing lines, so I verified mid-line quote failures and documented the EOF limitation in the design doc.
 
 ## 2026-12-28 - Phase 2
 
-Used AI to run the U3 Globulin conversion from g/dL to g/L. The summary showed `after_max` jumping from 4.0 to 40.0, which looked off. Checking the SQL showed that 12,773 rows labeled as g/L actually had numbers in the 2.0 to 3.5 range (which is the g/dL scale). Rather than guessing and risking corrupting legitimate g/L values, I kept the strict conversion math and added a `U3_GLOBULIN_SCALE_SUSPECT` flag to catch those rows.
+Used AI to draft the U3 Globulin `g/dL` to `g/L` unit conversion. Post-run validation flagged `after_max` jumping from `4.0` to `40.0`. Querying the underlying rows showed 12,773 records labeled `g/L` contained values in the `2.0` to `3.5` range (matching `g/dL` clinical scale). Preserved strict dimensional conversion to avoid corrupting valid `g/L` records and added a `U3_GLOBULIN_SCALE_SUSPECT` flag for downstream review.
 
 ## 2026-12-28 - Phase 3
 
-Used AI to help map out the S4 and S5 de-identification logic and the database swap. The initial approach just dropped the raw tables inside `staging.duckdb` and renamed the file, which is risky because deleted database pages can still hold leftover PII bytes on disk. It also shifted dates before calculating `age_at_event` (which messes up leap-year age boundaries) and tried to use an `hmac()` function that DuckDB doesn't actually have. Instead, I wrote the clean tables into a brand-new `clean.duckdb.tmp` file and ran a 4 MB chunked binary scan on the file to be sure no raw PII leaked. I also moved the `age_at_event` calculation before the date shift, and handled the HMAC hashing in Python using `hmac.digest` only on the distinct IDs.
+Used AI to explore options for S4/S5 de-identification and the atomic swap. Rejected the initial pattern of dropping raw tables inside `staging.duckdb` and renaming the file, as unallocated database pages can retain raw PII bytes on disk. Also caught two logic issues in the generated SQL: shifting dates before computing `age_at_event` breaks leap-year boundaries, and DuckDB lacks a built-in `hmac()` function. Instead, materialized clean tables into a fresh attached `clean.duckdb.tmp` file verified with a 4 MB chunked binary PII scan, computed `age_at_event` pre-shift, and moved HMAC hashing to Python's `hmac.digest` over distinct identifiers only.
+
+## 2026-12-28 - Phase 4
+
+Used AI to scaffold Pydantic v2 strict schemas (`extra="forbid"`), parameterized DuckDB cohort CTEs, and FastAPI lifecycle/exception handlers. Verified in DuckDB 2.0.1 that `config={"enable_external_access": "false"}` works cleanly on `read_only=True` connections and propagates to `.cursor()`. Added `httpx` to dev dependencies for Starlette/FastAPI `TestClient` and used plain `def` route handlers so synchronous DuckDB queries execute in FastAPI's worker threadpool without blocking the asyncio loop.

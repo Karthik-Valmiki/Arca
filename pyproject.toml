@@ -16,6 +16,7 @@ clinical = "clinical.cli:app"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "pytest>=8.0.0",
 ]
 
