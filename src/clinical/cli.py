@@ -1,0 +1,72 @@
+"""CLI entry point for the Mini Clinical Data Platform."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import asdict
+from datetime import date
+from pathlib import Path
+from typing import Optional
+
+import typer
+
+from clinical.config import DEFAULT_OUT_DIR
+from clinical.ingest import IngestValidationError
+from clinical.pipeline import run_phase1
+
+app = typer.Typer(
+    no_args_is_help=True,
+    help="Mini Clinical Data Platform CLI.",
+)
+
+
+@app.callback()
+def main() -> None:
+    """Mini Clinical Data Platform command group."""
+
+
+def _parse_as_of(as_of: Optional[str]) -> date:
+    if as_of is None:
+        return date.today()
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", as_of):
+        raise typer.BadParameter(
+            f"Invalid --as-of date '{as_of}'; expected YYYY-MM-DD."
+        )
+    try:
+        return date.fromisoformat(as_of)
+    except ValueError as exc:
+        raise typer.BadParameter(
+            f"Impossible calendar date for --as-of: '{as_of}'."
+        ) from exc
+
+
+@app.command()
+def run(
+    data: Path = typer.Option(
+        ...,
+        "--data",
+        help="Folder containing patients.csv, conditions.csv, medications.csv, observations.csv.",
+    ),
+    out: Path = typer.Option(
+        DEFAULT_OUT_DIR,
+        "--out",
+        help="Output directory for staging.duckdb and run_report.md (defaults to ./output).",
+    ),
+    as_of: Optional[str] = typer.Option(
+        None,
+        "--as-of",
+        help="As-of date in YYYY-MM-DD format (defaults to today's local date).",
+    ),
+) -> None:
+    """Run S1 Ingest -> S2 Validate -> S3 Normalize -> run_report.md."""
+    as_of_date = _parse_as_of(as_of)
+    try:
+        summary = run_phase1(data_dir=data, out_dir=out, as_of_date=as_of_date)
+    except IngestValidationError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(json.dumps(asdict(summary), indent=2))
+    if not summary.all_accounting_ok:
+        raise typer.Exit(code=1)

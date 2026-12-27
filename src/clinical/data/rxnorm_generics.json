@@ -1,0 +1,646 @@
+{
+  "1000126": {
+    "generic_name": "medroxyprogesterone",
+    "generic_ingredients": ["medroxyprogesterone"]
+  },
+  "1014676": {
+    "generic_name": "cetirizine",
+    "generic_ingredients": ["cetirizine"]
+  },
+  "1014678": {
+    "generic_name": "cetirizine",
+    "generic_ingredients": ["cetirizine"]
+  },
+  "1043400": {
+    "generic_name": "acetaminophen + dextromethorphan + doxylamine",
+    "generic_ingredients": ["acetaminophen", "dextromethorphan", "doxylamine"]
+  },
+  "1049221": {
+    "generic_name": "acetaminophen + oxycodone",
+    "generic_ingredients": ["acetaminophen", "oxycodone"]
+  },
+  "1049630": {
+    "generic_name": "diphenhydramine",
+    "generic_ingredients": ["diphenhydramine"]
+  },
+  "1049635": {
+    "generic_name": "acetaminophen + oxycodone",
+    "generic_ingredients": ["acetaminophen", "oxycodone"]
+  },
+  "105078": {
+    "generic_name": "penicillin g",
+    "generic_ingredients": ["penicillin g"]
+  },
+  "105585": {
+    "generic_name": "methotrexate",
+    "generic_ingredients": ["methotrexate"]
+  },
+  "106258": {
+    "generic_name": "hydrocortisone",
+    "generic_ingredients": ["hydrocortisone"]
+  },
+  "106892": {
+    "generic_name": "insulin human + insulin isophane",
+    "generic_ingredients": ["insulin human", "insulin isophane"]
+  },
+  "1091392": {
+    "generic_name": "methylphenidate",
+    "generic_ingredients": ["methylphenidate"]
+  },
+  "1094107": {
+    "generic_name": "phenazopyridine",
+    "generic_ingredients": ["phenazopyridine"]
+  },
+  "1100184": {
+    "generic_name": "donepezil",
+    "generic_ingredients": ["donepezil"]
+  },
+  "1114085": {
+    "generic_name": "zoledronic acid",
+    "generic_ingredients": ["zoledronic acid"]
+  },
+  "1190795": {
+    "generic_name": "atropine",
+    "generic_ingredients": ["atropine"]
+  },
+  "1234995": {
+    "generic_name": "rocuronium",
+    "generic_ingredients": ["rocuronium"]
+  },
+  "1359133": {
+    "generic_name": "ethinyl estradiol + ferrous fumarate + norethindrone",
+    "generic_ingredients": ["ethinyl estradiol", "ferrous fumarate", "norethindrone"]
+  },
+  "1362805": {
+    "generic_name": "calcium carbonate + cholecalciferol + vitamin k",
+    "generic_ingredients": ["calcium carbonate", "cholecalciferol", "vitamin k"]
+  },
+  "1363309": {
+    "generic_name": "chlorpheniramine",
+    "generic_ingredients": ["chlorpheniramine"]
+  },
+  "1366343": {
+    "generic_name": "levonorgestrel",
+    "generic_ingredients": ["levonorgestrel"]
+  },
+  "1367439": {
+    "generic_name": "ethinyl estradiol + etonogestrel",
+    "generic_ingredients": ["ethinyl estradiol", "etonogestrel"]
+  },
+  "1373463": {
+    "generic_name": "canagliflozin",
+    "generic_ingredients": ["canagliflozin"]
+  },
+  "141918": {
+    "generic_name": "terfenadine",
+    "generic_ingredients": ["terfenadine"]
+  },
+  "1534809": {
+    "generic_name": "ethinyl estradiol + norelgestromin",
+    "generic_ingredients": ["ethinyl estradiol", "norelgestromin"]
+  },
+  "1599803": {
+    "generic_name": "donepezil + memantine",
+    "generic_ingredients": ["donepezil", "memantine"]
+  },
+  "1601380": {
+    "generic_name": "palbociclib",
+    "generic_ingredients": ["palbociclib"]
+  },
+  "1605257": {
+    "generic_name": "levonorgestrel",
+    "generic_ingredients": ["levonorgestrel"]
+  },
+  "1650142": {
+    "generic_name": "doxycycline",
+    "generic_ingredients": ["doxycycline"]
+  },
+  "1652673": {
+    "generic_name": "doxycycline",
+    "generic_ingredients": ["doxycycline"]
+  },
+  "1656354": {
+    "generic_name": "sacubitril + valsartan",
+    "generic_ingredients": ["sacubitril", "valsartan"]
+  },
+  "1659149": {
+    "generic_name": "piperacillin + tazobactam",
+    "generic_ingredients": ["piperacillin", "tazobactam"]
+  },
+  "1659263": {
+    "generic_name": "heparin",
+    "generic_ingredients": ["heparin"]
+  },
+  "1660014": {
+    "generic_name": "epinephrine",
+    "generic_ingredients": ["epinephrine"]
+  },
+  "1665227": {
+    "generic_name": "ciprofloxacin",
+    "generic_ingredients": ["ciprofloxacin"]
+  },
+  "1719286": {
+    "generic_name": "furosemide",
+    "generic_ingredients": ["furosemide"]
+  },
+  "1723208": {
+    "generic_name": "alfentanil",
+    "generic_ingredients": ["alfentanil"]
+  },
+  "1729584": {
+    "generic_name": "remifentanil",
+    "generic_ingredients": ["remifentanil"]
+  },
+  "1732136": {
+    "generic_name": "morphine",
+    "generic_ingredients": ["morphine"]
+  },
+  "1732186": {
+    "generic_name": "epirubicin",
+    "generic_ingredients": ["epirubicin"]
+  },
+  "1734340": {
+    "generic_name": "etoposide",
+    "generic_ingredients": ["etoposide"]
+  },
+  "1734919": {
+    "generic_name": "cyclophosphamide",
+    "generic_ingredients": ["cyclophosphamide"]
+  },
+  "1735006": {
+    "generic_name": "fentanyl",
+    "generic_ingredients": ["fentanyl"]
+  },
+  "1736776": {
+    "generic_name": "oxaliplatin",
+    "generic_ingredients": ["oxaliplatin"]
+  },
+  "1736854": {
+    "generic_name": "cisplatin",
+    "generic_ingredients": ["cisplatin"]
+  },
+  "1740467": {
+    "generic_name": "ondansetron",
+    "generic_ingredients": ["ondansetron"]
+  },
+  "1790099": {
+    "generic_name": "doxorubicin",
+    "generic_ingredients": ["doxorubicin"]
+  },
+  "1803932": {
+    "generic_name": "leucovorin",
+    "generic_ingredients": ["leucovorin"]
+  },
+  "1804799": {
+    "generic_name": "alteplase",
+    "generic_ingredients": ["alteplase"]
+  },
+  "1808217": {
+    "generic_name": "propofol",
+    "generic_ingredients": ["propofol"]
+  },
+  "1809104": {
+    "generic_name": "sufentanil",
+    "generic_ingredients": ["sufentanil"]
+  },
+  "1856546": {
+    "generic_name": "levonorgestrel",
+    "generic_ingredients": ["levonorgestrel"]
+  },
+  "1860154": {
+    "generic_name": "oxycodone",
+    "generic_ingredients": ["oxycodone"]
+  },
+  "1860480": {
+    "generic_name": "docetaxel",
+    "generic_ingredients": ["docetaxel"]
+  },
+  "1870230": {
+    "generic_name": "epinephrine",
+    "generic_ingredients": ["epinephrine"]
+  },
+  "1873983": {
+    "generic_name": "ribociclib",
+    "generic_ingredients": ["ribociclib"]
+  },
+  "1940648": {
+    "generic_name": "neratinib",
+    "generic_ingredients": ["neratinib"]
+  },
+  "1946840": {
+    "generic_name": "abemaciclib",
+    "generic_ingredients": ["abemaciclib"]
+  },
+  "197319": {
+    "generic_name": "allopurinol",
+    "generic_ingredients": ["allopurinol"]
+  },
+  "197361": {
+    "generic_name": "amlodipine",
+    "generic_ingredients": ["amlodipine"]
+  },
+  "197378": {
+    "generic_name": "astemizole",
+    "generic_ingredients": ["astemizole"]
+  },
+  "197541": {
+    "generic_name": "colchicine",
+    "generic_ingredients": ["colchicine"]
+  },
+  "197591": {
+    "generic_name": "diazepam",
+    "generic_ingredients": ["diazepam"]
+  },
+  "197604": {
+    "generic_name": "digoxin",
+    "generic_ingredients": ["digoxin"]
+  },
+  "198014": {
+    "generic_name": "naproxen",
+    "generic_ingredients": ["naproxen"]
+  },
+  "198031": {
+    "generic_name": "nicotine",
+    "generic_ingredients": ["nicotine"]
+  },
+  "198240": {
+    "generic_name": "tamoxifen",
+    "generic_ingredients": ["tamoxifen"]
+  },
+  "198405": {
+    "generic_name": "ibuprofen",
+    "generic_ingredients": ["ibuprofen"]
+  },
+  "198767": {
+    "generic_name": "pancreatin",
+    "generic_ingredients": ["pancreatin"]
+  },
+  "200033": {
+    "generic_name": "carvedilol",
+    "generic_ingredients": ["carvedilol"]
+  },
+  "200064": {
+    "generic_name": "letrozole",
+    "generic_ingredients": ["letrozole"]
+  },
+  "2001499": {
+    "generic_name": "vitamin b 12",
+    "generic_ingredients": ["vitamin b 12"]
+  },
+  "204892": {
+    "generic_name": "clonazepam",
+    "generic_ingredients": ["clonazepam"]
+  },
+  "205532": {
+    "generic_name": "dornase alfa",
+    "generic_ingredients": ["dornase alfa"]
+  },
+  "205923": {
+    "generic_name": "epoetin alfa",
+    "generic_ingredients": ["epoetin alfa"]
+  },
+  "2119714": {
+    "generic_name": "hyaluronidase + trastuzumab",
+    "generic_ingredients": ["hyaluronidase", "trastuzumab"]
+  },
+  "2123111": {
+    "generic_name": "albuterol",
+    "generic_ingredients": ["albuterol"]
+  },
+  "235389": {
+    "generic_name": "mestranol + norethynodrel",
+    "generic_ingredients": ["mestranol", "norethynodrel"]
+  },
+  "241834": {
+    "generic_name": "cyclosporine",
+    "generic_ingredients": ["cyclosporine"]
+  },
+  "243670": {
+    "generic_name": "aspirin",
+    "generic_ingredients": ["aspirin"]
+  },
+  "259255": {
+    "generic_name": "atorvastatin",
+    "generic_ingredients": ["atorvastatin"]
+  },
+  "308136": {
+    "generic_name": "amlodipine",
+    "generic_ingredients": ["amlodipine"]
+  },
+  "308182": {
+    "generic_name": "amoxicillin",
+    "generic_ingredients": ["amoxicillin"]
+  },
+  "308192": {
+    "generic_name": "amoxicillin",
+    "generic_ingredients": ["amoxicillin"]
+  },
+  "308971": {
+    "generic_name": "carbamazepine",
+    "generic_ingredients": ["carbamazepine"]
+  },
+  "309043": {
+    "generic_name": "cefaclor",
+    "generic_ingredients": ["cefaclor"]
+  },
+  "309045": {
+    "generic_name": "cefaclor",
+    "generic_ingredients": ["cefaclor"]
+  },
+  "309097": {
+    "generic_name": "cefuroxime",
+    "generic_ingredients": ["cefuroxime"]
+  },
+  "309362": {
+    "generic_name": "clopidogrel",
+    "generic_ingredients": ["clopidogrel"]
+  },
+  "309845": {
+    "generic_name": "diazepam",
+    "generic_ingredients": ["diazepam"]
+  },
+  "310261": {
+    "generic_name": "exemestane",
+    "generic_ingredients": ["exemestane"]
+  },
+  "310325": {
+    "generic_name": "ferrous sulfate",
+    "generic_ingredients": ["ferrous sulfate"]
+  },
+  "310385": {
+    "generic_name": "fluoxetine",
+    "generic_ingredients": ["fluoxetine"]
+  },
+  "310436": {
+    "generic_name": "galantamine",
+    "generic_ingredients": ["galantamine"]
+  },
+  "310798": {
+    "generic_name": "hydrochlorothiazide",
+    "generic_ingredients": ["hydrochlorothiazide"]
+  },
+  "310965": {
+    "generic_name": "ibuprofen",
+    "generic_ingredients": ["ibuprofen"]
+  },
+  "311372": {
+    "generic_name": "loratadine",
+    "generic_ingredients": ["loratadine"]
+  },
+  "311700": {
+    "generic_name": "midazolam",
+    "generic_ingredients": ["midazolam"]
+  },
+  "311989": {
+    "generic_name": "nitrofurantoin",
+    "generic_ingredients": ["nitrofurantoin"]
+  },
+  "311995": {
+    "generic_name": "nitrofurantoin",
+    "generic_ingredients": ["nitrofurantoin"]
+  },
+  "312615": {
+    "generic_name": "prednisone",
+    "generic_ingredients": ["prednisone"]
+  },
+  "312617": {
+    "generic_name": "prednisone",
+    "generic_ingredients": ["prednisone"]
+  },
+  "312938": {
+    "generic_name": "sertraline",
+    "generic_ingredients": ["sertraline"]
+  },
+  "312961": {
+    "generic_name": "simvastatin",
+    "generic_ingredients": ["simvastatin"]
+  },
+  "313002": {
+    "generic_name": "sodium chloride",
+    "generic_ingredients": ["sodium chloride"]
+  },
+  "313185": {
+    "generic_name": "tacrine",
+    "generic_ingredients": ["tacrine"]
+  },
+  "313782": {
+    "generic_name": "acetaminophen",
+    "generic_ingredients": ["acetaminophen"]
+  },
+  "313820": {
+    "generic_name": "acetaminophen",
+    "generic_ingredients": ["acetaminophen"]
+  },
+  "313988": {
+    "generic_name": "furosemide",
+    "generic_ingredients": ["furosemide"]
+  },
+  "314076": {
+    "generic_name": "lisinopril",
+    "generic_ingredients": ["lisinopril"]
+  },
+  "314077": {
+    "generic_name": "lisinopril",
+    "generic_ingredients": ["lisinopril"]
+  },
+  "314231": {
+    "generic_name": "simvastatin",
+    "generic_ingredients": ["simvastatin"]
+  },
+  "389221": {
+    "generic_name": "etonogestrel",
+    "generic_ingredients": ["etonogestrel"]
+  },
+  "477045": {
+    "generic_name": "chlorpheniramine",
+    "generic_ingredients": ["chlorpheniramine"]
+  },
+  "483438": {
+    "generic_name": "pregabalin",
+    "generic_ingredients": ["pregabalin"]
+  },
+  "542347": {
+    "generic_name": "isoflurane",
+    "generic_ingredients": ["isoflurane"]
+  },
+  "562251": {
+    "generic_name": "amoxicillin + clavulanate",
+    "generic_ingredients": ["amoxicillin", "clavulanate"]
+  },
+  "562366": {
+    "generic_name": "desflurane",
+    "generic_ingredients": ["desflurane"]
+  },
+  "583214": {
+    "generic_name": "paclitaxel",
+    "generic_ingredients": ["paclitaxel"]
+  },
+  "596926": {
+    "generic_name": "duloxetine",
+    "generic_ingredients": ["duloxetine"]
+  },
+  "608139": {
+    "generic_name": "atomoxetine",
+    "generic_ingredients": ["atomoxetine"]
+  },
+  "665078": {
+    "generic_name": "loratadine",
+    "generic_ingredients": ["loratadine"]
+  },
+  "705129": {
+    "generic_name": "nitroglycerin",
+    "generic_ingredients": ["nitroglycerin"]
+  },
+  "727762": {
+    "generic_name": "fulvestrant",
+    "generic_ingredients": ["fulvestrant"]
+  },
+  "748856": {
+    "generic_name": "drospirenone + ethinyl estradiol",
+    "generic_ingredients": ["drospirenone", "ethinyl estradiol"]
+  },
+  "748879": {
+    "generic_name": "ethinyl estradiol + levonorgestrel",
+    "generic_ingredients": ["ethinyl estradiol", "levonorgestrel"]
+  },
+  "748962": {
+    "generic_name": "norethindrone",
+    "generic_ingredients": ["norethindrone"]
+  },
+  "749762": {
+    "generic_name": "ethinyl estradiol + levonorgestrel",
+    "generic_ingredients": ["ethinyl estradiol", "levonorgestrel"]
+  },
+  "749785": {
+    "generic_name": "ethinyl estradiol + norgestimate",
+    "generic_ingredients": ["ethinyl estradiol", "norgestimate"]
+  },
+  "749882": {
+    "generic_name": "mestranol + norethindrone",
+    "generic_ingredients": ["mestranol", "norethindrone"]
+  },
+  "751905": {
+    "generic_name": "ethinyl estradiol + norgestimate",
+    "generic_ingredients": ["ethinyl estradiol", "norgestimate"]
+  },
+  "752899": {
+    "generic_name": "leuprolide",
+    "generic_ingredients": ["leuprolide"]
+  },
+  "757594": {
+    "generic_name": "norethindrone",
+    "generic_ingredients": ["norethindrone"]
+  },
+  "789980": {
+    "generic_name": "ampicillin",
+    "generic_ingredients": ["ampicillin"]
+  },
+  "807283": {
+    "generic_name": "levonorgestrel",
+    "generic_ingredients": ["levonorgestrel"]
+  },
+  "831533": {
+    "generic_name": "norethindrone",
+    "generic_ingredients": ["norethindrone"]
+  },
+  "833036": {
+    "generic_name": "captopril",
+    "generic_ingredients": ["captopril"]
+  },
+  "833135": {
+    "generic_name": "milnacipran",
+    "generic_ingredients": ["milnacipran"]
+  },
+  "834061": {
+    "generic_name": "penicillin v",
+    "generic_ingredients": ["penicillin v"]
+  },
+  "834102": {
+    "generic_name": "penicillin v",
+    "generic_ingredients": ["penicillin v"]
+  },
+  "834357": {
+    "generic_name": "amiodarone",
+    "generic_ingredients": ["amiodarone"]
+  },
+  "849574": {
+    "generic_name": "naproxen",
+    "generic_ingredients": ["naproxen"]
+  },
+  "855332": {
+    "generic_name": "warfarin",
+    "generic_ingredients": ["warfarin"]
+  },
+  "856980": {
+    "generic_name": "acetaminophen + hydrocodone",
+    "generic_ingredients": ["acetaminophen", "hydrocodone"]
+  },
+  "856987": {
+    "generic_name": "acetaminophen + hydrocodone",
+    "generic_ingredients": ["acetaminophen", "hydrocodone"]
+  },
+  "857005": {
+    "generic_name": "acetaminophen + hydrocodone",
+    "generic_ingredients": ["acetaminophen", "hydrocodone"]
+  },
+  "860975": {
+    "generic_name": "metformin",
+    "generic_ingredients": ["metformin"]
+  },
+  "861467": {
+    "generic_name": "meperidine",
+    "generic_ingredients": ["meperidine"]
+  },
+  "865098": {
+    "generic_name": "insulin lispro",
+    "generic_ingredients": ["insulin lispro"]
+  },
+  "895994": {
+    "generic_name": "fluticasone",
+    "generic_ingredients": ["fluticasone"]
+  },
+  "896209": {
+    "generic_name": "fluticasone + salmeterol",
+    "generic_ingredients": ["fluticasone", "salmeterol"]
+  },
+  "897122": {
+    "generic_name": "liraglutide",
+    "generic_ingredients": ["liraglutide"]
+  },
+  "897718": {
+    "generic_name": "verapamil",
+    "generic_ingredients": ["verapamil"]
+  },
+  "904419": {
+    "generic_name": "alendronic acid",
+    "generic_ingredients": ["alendronic acid"]
+  },
+  "966222": {
+    "generic_name": "levothyroxine",
+    "generic_ingredients": ["levothyroxine"]
+  },
+  "978950": {
+    "generic_name": "dienogest + estradiol valerate",
+    "generic_ingredients": ["dienogest", "estradiol valerate"]
+  },
+  "979492": {
+    "generic_name": "losartan",
+    "generic_ingredients": ["losartan"]
+  },
+  "996740": {
+    "generic_name": "memantine",
+    "generic_ingredients": ["memantine"]
+  },
+  "997223": {
+    "generic_name": "donepezil",
+    "generic_ingredients": ["donepezil"]
+  },
+  "997488": {
+    "generic_name": "fexofenadine",
+    "generic_ingredients": ["fexofenadine"]
+  },
+  "997501": {
+    "generic_name": "fexofenadine",
+    "generic_ingredients": ["fexofenadine"]
+  }
+}
