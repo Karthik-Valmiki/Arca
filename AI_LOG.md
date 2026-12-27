@@ -1,8 +1,14 @@
+markdown
 # AI Usage Log
 
-| Date | Phase | Used AI For | What AI Got Wrong / Risk | What I Changed or Rejected |
-|---|---|---|---|---|
- | | | | |
-| 2026-12-27 | Phase 1 | Generated Phase 1 ingest prompt with DuckDB `read_csv` flags | Passed `preserve_insertion_order = true` inside `read_csv(...)`, which raised `Binder Error` in DuckDB 2.0.1 | Moved to connection-level `SET preserve_insertion_order = true;` before `read_csv(...)` |
-| 2026-12-27 | Phase 1 | Configured `store_rejects = true` with default `auto_detect` | Sniffer crashed (`Error when sniffing file`) on tiny unit-test CSVs with a high ratio of malformed rows | Switched to `auto_detect = false` with explicit `columns = {'col': 'VARCHAR', ...}` derived from the validated header row |
-| 2026-12-27 | Phase 1 | Wrote reject metadata insert into `audit` table | `error_type` in DuckDB's rejects table is an `ENUM`, not `VARCHAR`; also confirmed RFC 4180 unclosed quote at EOF swallows trailing lines | Added explicit `CAST(error_type AS VARCHAR)`; tested mid-line malformed quote (`UNQUOTED VALUE`) and documented EOF-quote limit for the design doc |
+## 2026-12-27 - Phase 1
+
+I asked AI to put together the initial DuckDB `read_csv` query for data ingestion. It put `preserve_insertion_order = true` directly inside the `read_csv()` function, which threw a Binder Error in DuckDB 2.0.1. I pulled that flag out and ran `SET preserve_insertion_order = true;` at the connection level before calling `read_csv`.
+
+Used AI to configure `store_rejects = true` with the default `auto_detect` behavior. When I ran it against tiny unit-test CSVs with lots of broken rows, the CSV sniffer crashed with an error. I ended up turning off `auto_detect` completely and passing explicit `VARCHAR` column mappings pulled from the validated header row instead.
+
+Had AI draft the `INSERT` query to log reject metadata into the audit table. It treated `error_type` like a normal `VARCHAR`, even though DuckDB stores it as an `ENUM`. While testing edge cases, I also noticed that an unclosed quote at the very end of a file swallows trailing lines. I added an explicit `CAST(error_type AS VARCHAR)`, verified how mid-line quote errors behave, and just documented the EOF quote quirk in the design doc.
+
+## 2026-12-28 - Phase 2
+
+Used AI to run the U3 Globulin conversion from g/dL to g/L. The summary showed `after_max` jumping from 4.0 to 40.0, which looked off. Checking the SQL showed that 12,773 rows labeled as g/L actually had numbers in the 2.0 to 3.5 range (which is the g/dL scale). Rather than guessing and risking corrupting legitimate g/L values, I kept the strict conversion math and added a `U3_GLOBULIN_SCALE_SUSPECT` flag to catch those rows.
