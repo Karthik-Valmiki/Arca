@@ -1,4 +1,4 @@
-"""CLI entry point for the Mini Clinical Data Platform."""
+"""CLI entry point for Arca."""
 
 from __future__ import annotations
 
@@ -21,13 +21,13 @@ from clinical.verify import VerificationError
 
 app = typer.Typer(
     no_args_is_help=True,
-    help="Mini Clinical Data Platform CLI.",
+    help="Arca clinical cohort platform CLI.",
 )
 
 
 @app.callback()
 def main() -> None:
-    """Mini Clinical Data Platform command group."""
+    """Arca command group."""
 
 
 def _parse_as_of(as_of: Optional[str]) -> date:
@@ -110,7 +110,7 @@ def serve(
         help="Bind port for the API server.",
     ),
 ) -> None:
-    """Serve the read-only Clinical Query API (Swagger UI at /docs)."""
+    """Serve the Arca researcher search page and query API."""
     if not db.is_file():
         typer.echo(f"Error: Database file not found: {db}", err=True)
         raise typer.Exit(code=1)

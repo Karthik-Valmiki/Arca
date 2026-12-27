@@ -1,4 +1,4 @@
-"""Strict Pydantic v2 request and response schemas for the read-only Clinical Query API."""
+"""Request and response schemas for the Arca cohort query service."""
 
 from __future__ import annotations
 
@@ -21,13 +21,25 @@ class StrictBaseModel(BaseModel):
 
 
 class LabFilter(StrictBaseModel):
-    """Numeric observation filter for cohort count queries."""
+    """Lab measurement filter for a cohort query."""
 
-    code: str
-    operator: Literal[">", ">=", "<", "<="]
-    value: float
-    unit: str | None = None
-    after_first_drug: bool = False
+    code: str = Field(
+        description="Standard lab test code (for example, 4548-4 for HbA1c).",
+    )
+    operator: Literal[">", ">=", "<", "<="] = Field(
+        description="Comparison operator applied to the numeric lab result.",
+    )
+    value: float = Field(
+        description="Numeric threshold to compare against the lab result.",
+    )
+    unit: str | None = Field(
+        default=None,
+        description="Optional measurement unit (for example, %).",
+    )
+    after_first_drug: bool = Field(
+        default=False,
+        description="When true, only include lab results recorded strictly after the patient's first prescription of the selected medication.",
+    )
 
     @field_validator("code")
     @classmethod
@@ -56,12 +68,26 @@ class LabFilter(StrictBaseModel):
 
 
 class CohortQueryRequest(StrictBaseModel):
-    """Cohort count query filters."""
+    """Criteria for counting matching patients in a clinical cohort."""
 
-    diagnosis_code: str | None = None
-    drug_ingredient: str | None = None
-    lab: LabFilter | None = None
-    min_age: int | None = Field(default=None, ge=0, le=130)
+    diagnosis_code: str | None = Field(
+        default=None,
+        description="Standard diagnosis code (for example, 44054006 for diabetes).",
+    )
+    drug_ingredient: str | None = Field(
+        default=None,
+        description="Generic medication ingredient name (for example, metformin).",
+    )
+    lab: LabFilter | None = Field(
+        default=None,
+        description="Optional lab measurement filter.",
+    )
+    min_age: int | None = Field(
+        default=None,
+        ge=0,
+        le=130,
+        description="Optional minimum patient age (0 to 130) at the relevant clinical event.",
+    )
 
     @field_validator("diagnosis_code")
     @classmethod
@@ -108,23 +134,36 @@ class CohortQueryRequest(StrictBaseModel):
 
 
 class CountResponse(StrictBaseModel):
-    """Aggregate patient count response with small-cell suppression."""
+    """Aggregate patient count result."""
 
-    suppressed: bool
-    patient_count: int | None
-    reason: str | None = None
+    suppressed: bool = Field(
+        description="True when the patient count is withheld to protect privacy.",
+    )
+    patient_count: int | None = Field(
+        description="Number of matching patients, or null when withheld for privacy.",
+    )
+    reason: str | None = Field(
+        default=None,
+        description="Plain-language explanation when a count is withheld.",
+    )
 
 
 class ResearchQuestionResponse(StrictBaseModel):
-    """Response for the canonical research-question cohort endpoint."""
+    """Result for the primary diabetes and metformin research question."""
 
-    question: str
-    filters_applied: dict[str, str | int | float | bool | None]
-    result: CountResponse
+    question: str = Field(
+        description="Plain-language description of the cohort question.",
+    )
+    filters_applied: dict[str, str | int | float | bool | None] = Field(
+        description="Cohort criteria applied to compute the count.",
+    )
+    result: CountResponse = Field(
+        description="Matching patient count or privacy notice.",
+    )
 
 
 class AuditSummaryRow(StrictBaseModel):
-    """Grouped aggregate audit count row."""
+    """Grouped data quality summary row."""
 
     source_file: str
     rule_code: str
@@ -133,7 +172,7 @@ class AuditSummaryRow(StrictBaseModel):
 
 
 class AuditSummaryResponse(StrictBaseModel):
-    """Aggregate audit and deterministic run metadata response."""
+    """Summary of dataset quality checks."""
 
     total_audit_rows: int
     run_metadata: dict[str, str]
@@ -141,9 +180,40 @@ class AuditSummaryResponse(StrictBaseModel):
 
 
 class HealthResponse(StrictBaseModel):
-    """Read-only database health and metadata response."""
+    """Service readiness and dataset status."""
 
-    status: Literal["ok"]
-    database_ready: bool
-    dates_shifted: bool | None
-    as_of: str | None
+    status: Literal["ok"] = Field(
+        description="Service availability indicator.",
+    )
+    database_ready: bool = Field(
+        description="True when the clinical dataset is loaded and ready for queries.",
+    )
+    dates_shifted: bool | None = Field(
+        description="Indicates whether event dates have been privacy-shifted.",
+    )
+    as_of: str | None = Field(
+        description="Reference date of the prepared dataset (YYYY-MM-DD).",
+    )
+
+
+class CatalogDiagnosis(StrictBaseModel):
+    """Distinct diagnosis option available for cohort filtering."""
+
+    code: str
+    description: str
+
+
+class CatalogLab(StrictBaseModel):
+    """Distinct numeric lab option available for cohort filtering."""
+
+    code: str
+    description: str
+    unit: str | None = None
+
+
+class CatalogResponse(StrictBaseModel):
+    """Available clinical filter options without counts or patient identifiers."""
+
+    diagnoses: list[CatalogDiagnosis]
+    drugs: list[str]
+    labs: list[CatalogLab]

@@ -1,1 +1,1 @@
-"""Mini Clinical Data Platform."""
+"""Arca: Privacy-preserving clinical cohort platform."""

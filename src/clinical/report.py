@@ -56,7 +56,7 @@ def render_run_report(summary: RunSummary) -> str:
     """Render an aggregate-only Markdown report with zero PII or individual samples."""
     data_label = Path(summary.data_dir).name or summary.data_dir
     lines: list[str] = [
-        "# Clinical Data Platform — Run Report",
+        "# Arca Run Report",
         "",
         "## 1. Run Metadata",
         "",
@@ -94,7 +94,7 @@ def render_run_report(summary: RunSummary) -> str:
                 f"| `{item.source_file}` | `{item.rule_code}` | `{item.action}` | {item.count:,} | {desc} |"
             )
     else:
-        lines.append("| — | — | — | 0 | No audit entries recorded. |")
+        lines.append("| - | - | - | 0 | No audit entries recorded. |")
 
     b = summary.blanks
     lines.extend(

@@ -1,7 +1,7 @@
 [project]
 name = "clinical"
 version = "0.1.0"
-description = "Mini Clinical Data Platform"
+description = "Arca: Privacy-preserving clinical cohort platform"
 requires-python = ">=3.11"
 dependencies = [
     "duckdb>=1.1.0",

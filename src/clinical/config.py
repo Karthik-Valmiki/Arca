@@ -1,10 +1,11 @@
-"""Configuration, schema specifications, and SQL helpers for the Clinical Data Platform."""
+"""Configuration, schema specifications, and SQL helpers for Arca."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 
+API_TITLE = "Arca"
 STAGING_DB_FILENAME = "staging.duckdb"
 CLEAN_DB_FILENAME = "clean.duckdb"
 CLEAN_DB_TMP_FILENAME = "clean.duckdb.tmp"

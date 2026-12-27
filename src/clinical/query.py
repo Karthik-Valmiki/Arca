@@ -8,15 +8,16 @@ from clinical.config import SUPPRESSION_THRESHOLD
 from clinical.schemas import (
     AuditSummaryResponse,
     AuditSummaryRow,
+    CatalogDiagnosis,
+    CatalogLab,
+    CatalogResponse,
     CohortQueryRequest,
     CountResponse,
     LabFilter,
     ResearchQuestionResponse,
 )
 
-SUPPRESSION_REASON = (
-    f"Count suppressed for privacy (fewer than {SUPPRESSION_THRESHOLD} matching patients)."
-)
+SUPPRESSION_REASON = "Count withheld to protect patient privacy."
 
 OPERATOR_SQL: dict[str, str] = {
     ">": ">",
@@ -263,4 +264,64 @@ def fetch_audit_summary(cursor: duckdb.DuckDBPyConnection) -> AuditSummaryRespon
         total_audit_rows=total,
         run_metadata=meta,
         summary=summary,
+    )
+
+
+def fetch_catalog(cursor: duckdb.DuckDBPyConnection) -> CatalogResponse:
+    """Return distinct diagnoses, drug ingredients, and numeric labs (no counts or tokens)."""
+    diag_rows = cursor.execute(
+        """
+        SELECT TRIM(code) AS code,
+               ANY_VALUE(NULLIF(TRIM(description), '')) AS description
+        FROM conditions
+        WHERE code IS NOT NULL AND TRIM(code) != ''
+        GROUP BY TRIM(code)
+        ORDER BY description NULLS LAST, code
+        """
+    ).fetchall()
+    diagnoses = [
+        CatalogDiagnosis(
+            code=str(r[0]),
+            description=str(r[1] or r[0]),
+        )
+        for r in diag_rows
+    ]
+
+    drug_rows = cursor.execute(
+        """
+        SELECT DISTINCT TRIM(ing) AS ing
+        FROM medications, UNNEST(generic_ingredients) AS t(ing)
+        WHERE ing IS NOT NULL AND TRIM(ing) != ''
+        ORDER BY ing
+        """
+    ).fetchall()
+    drugs = [str(r[0]) for r in drug_rows]
+
+    lab_rows = cursor.execute(
+        """
+        SELECT TRIM(code) AS code,
+               ANY_VALUE(NULLIF(TRIM(description), '')) AS description,
+               ANY_VALUE(NULLIF(TRIM(canonical_unit), '')) AS unit
+        FROM observations
+        WHERE is_numeric = true
+          AND canonical_value IS NOT NULL
+          AND code IS NOT NULL
+          AND TRIM(code) != ''
+        GROUP BY TRIM(code)
+        ORDER BY description NULLS LAST, code
+        """
+    ).fetchall()
+    labs = [
+        CatalogLab(
+            code=str(r[0]),
+            description=str(r[1] or r[0]),
+            unit=str(r[2]) if r[2] is not None else None,
+        )
+        for r in lab_rows
+    ]
+
+    return CatalogResponse(
+        diagnoses=diagnoses,
+        drugs=drugs,
+        labs=labs,
     )
