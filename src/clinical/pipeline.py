@@ -339,7 +339,7 @@ def run_pipeline(
         report_hits = run_report_pii_scan(con, report_tmp_path)
 
         # Collect binary byte scan samples before detaching
-        samples = collect_binary_scan_samples(con, limit=200)
+        samples = collect_binary_scan_samples(con)
         con.execute("DROP TABLE IF EXISTS _s5_raw_pii")
 
         # Flush, detach clean_out, and close staging connection before Check D

@@ -740,6 +740,45 @@ def test_f3_under_10_masked_in_report_and_cli(tmp_path: Path) -> None:
     assert "| Step 4: + HbA1c `4548-4 > 5.7%` strictly after first metformin | 12 | Withheld |" in diff_report
 
 
+def test_f4_binary_scan_samples_all_five_categories() -> None:
+    """F4: With > 200 patients, collect_binary_scan_samples samples Id, SSN, DRIVERS, PASSPORT, ADDRESS."""
+    from clinical.verify import _populate_raw_pii_temp_table, collect_binary_scan_samples
+
+    con = duckdb.connect(":memory:")
+    try:
+        for tbl, spec in (
+            ("raw_patients", PATIENTS_SPEC),
+            ("raw_conditions", CONDITIONS_SPEC),
+            ("raw_medications", MEDICATIONS_SPEC),
+            ("raw_observations", OBSERVATIONS_SPEC),
+        ):
+            cols_sql = ", ".join(f'"{c}" VARCHAR' for c in spec.required_columns)
+            con.execute(f"CREATE TABLE {tbl} ({cols_sql})")
+
+        placeholders = ", ".join(["?"] * len(PATIENTS_SPEC.required_columns))
+        for i in range(1, 221):
+            row = _patient(f"PAT_{i:04d}")
+            row["DRIVERS"] = f"DRV_{i:06d}"
+            row["PASSPORT"] = f"PSP_{i:06d}"
+            row["ADDRESS"] = f"{1000 + i} Oakwood Avenue"
+            vals = [row[c] for c in PATIENTS_SPEC.required_columns]
+            con.execute(f"INSERT INTO raw_patients VALUES ({placeholders})", vals)
+
+        _populate_raw_pii_temp_table(con)
+        samples = collect_binary_scan_samples(con)
+        counts: dict[str, int] = {}
+        for cat, _ in samples:
+            counts[cat] = counts.get(cat, 0) + 1
+
+        for expected_cat in ("Id", "SSN", "DRIVERS", "PASSPORT", "ADDRESS"):
+            assert counts.get(expected_cat, 0) == 50
+        assert "FIRST" not in counts
+        assert "LAST" not in counts
+    finally:
+        con.close()
+
+
+
 
 
 
