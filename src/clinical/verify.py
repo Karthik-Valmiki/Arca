@@ -472,7 +472,7 @@ def collect_binary_scan_samples(
         WITH distinct_pii AS (
             SELECT DISTINCT category, val
             FROM _s5_raw_pii
-            WHERE category IN ('Id', 'SSN', 'DRIVERS', 'PASSPORT', 'ADDRESS', 'FIRST', 'LAST')
+            WHERE category IN ('Id', 'SSN', 'DRIVERS', 'PASSPORT', 'ADDRESS')
               AND LENGTH(val) >= 6
         ),
         ranked AS (

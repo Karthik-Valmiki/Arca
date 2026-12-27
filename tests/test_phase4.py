@@ -770,10 +770,39 @@ def test_f4_binary_scan_samples_all_five_categories() -> None:
         for cat, _ in samples:
             counts[cat] = counts.get(cat, 0) + 1
 
-        for expected_cat in ("Id", "SSN", "DRIVERS", "PASSPORT", "ADDRESS", "FIRST", "LAST"):
+        for expected_cat in ("Id", "SSN", "DRIVERS", "PASSPORT", "ADDRESS"):
             assert counts.get(expected_cat, 0) == 50
+        for excluded_cat in ("FIRST", "LAST"):
+            assert counts.get(excluded_cat, 0) == 0
     finally:
         con.close()
+
+
+def test_last_name_matching_diagnosis_substring_runs_successfully(tmp_path: Path) -> None:
+    """A patient with LAST='Strain' plus 10+ patients with 'Strain of muscle' runs without false-positive failure."""
+    from clinical.pipeline import run_pipeline
+
+    data_dir = tmp_path / "synthetic_input"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+
+    p1 = _patient("P001", birthdate="1980-01-01")
+    p1["LAST"] = "Strain"
+    patients = [p1]
+    for i in range(2, 13):
+        p = _patient(f"P{i:03d}", birthdate="1980-01-01")
+        p["LAST"] = f"Patient{i}"
+        patients.append(p)
+
+    conditions = []
+    for i in range(2, 13):
+        c = _condition(f"P{i:03d}", code="267036007")
+        c["DESCRIPTION"] = "Strain of muscle"
+        conditions.append(c)
+    _write_all(data_dir, patients=patients, conditions=conditions, medications=[], observations=[])
+
+    result = run_pipeline(data_dir, out_dir, as_of_date=AS_OF)
+    assert (out_dir / "clean.duckdb").exists()
 
 
 def test_cohort_invariance_error_masks_under_10(
@@ -832,6 +861,74 @@ def test_f6_three_cohort_copies_agree(tmp_path: Path) -> None:
     norm_count = summary.cohort_funnel.step4_hba1c_gt_5_7_after_first_metformin
     verify_count = summary.clean_cohort_funnel.step4_hba1c_gt_5_7_after_first_metformin
     assert norm_count == verify_count == api_count == 10
+
+
+def test_cli_run_latin1_csv_exits_1_and_preserves_existing_db(tmp_path: Path) -> None:
+    """CLI run catches UnicodeDecodeError on latin-1 CSV, prints plain message, and leaves clean.duckdb intact."""
+    from typer.testing import CliRunner
+    from clinical.cli import app
+
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+    out_dir.mkdir()
+
+    existing_db = out_dir / "clean.duckdb"
+    sentinel_bytes = b"EXISTING_CLEAN_DUCKDB_SENTINEL"
+    existing_db.write_bytes(sentinel_bytes)
+
+    p1 = _patient("P001")
+    p1["FIRST"] = "Jos\xe9"
+    _write_all(data_dir, [p1], [], [], [])
+    # Re-encode patients.csv as latin-1 with non-UTF-8 byte
+    patients_csv = data_dir / "patients.csv"
+    patients_csv.write_bytes(patients_csv.read_text(encoding="utf-8").encode("latin-1"))
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["run", "--data", str(data_dir), "--out", str(out_dir)])
+
+    assert result.exit_code == 1
+    assert "Could not read the input CSVs. Check UTF-8 encoding and consistent line endings." in result.output
+    assert "Jos" not in result.output
+    assert "UnicodeDecodeError" not in result.output
+    assert existing_db.read_bytes() == sentinel_bytes
+
+
+def test_cli_run_mixed_line_endings_exits_1_and_preserves_existing_db(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CLI run catches duckdb.Error on mixed CRLF/LF CSV, prints plain message, and leaves clean.duckdb intact."""
+    from typer.testing import CliRunner
+    import clinical.cli as cli_mod
+
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+    out_dir.mkdir()
+
+    existing_db = out_dir / "clean.duckdb"
+    sentinel_bytes = b"EXISTING_CLEAN_DUCKDB_SENTINEL"
+    existing_db.write_bytes(sentinel_bytes)
+
+    _write_all(data_dir, [_patient("P001"), _patient("P002")], [], [], [])
+    patients_csv = data_dir / "patients.csv"
+    lines = patients_csv.read_text(encoding="utf-8").splitlines()
+    mixed = lines[0] + "\r\n" + lines[1] + "\n"
+    patients_csv.write_bytes(mixed.encode("utf-8"))
+
+    def _raise_duckdb_error(*args: object, **kwargs: object) -> object:
+        raise duckdb.InvalidInputException("Mixed line endings in broken_row")
+
+    monkeypatch.setattr(cli_mod, "run_pipeline", _raise_duckdb_error)
+
+    runner = CliRunner()
+    result = runner.invoke(cli_mod.app, ["run", "--data", str(data_dir), "--out", str(out_dir)])
+
+    assert result.exit_code == 1
+    assert "Could not read the input CSVs. Check UTF-8 encoding and consistent line endings." in result.output
+    assert "broken_row" not in result.output
+    assert "InvalidInputException" not in result.output
+    assert existing_db.read_bytes() == sentinel_bytes
 
 
 

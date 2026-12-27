@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 from typing import Optional
 
+import duckdb
 import typer
 import uvicorn
 
@@ -107,6 +108,12 @@ def run(
         )
     except (IngestValidationError, PrivacyError, VerificationError) as exc:
         typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    except (UnicodeDecodeError, duckdb.Error) as exc:
+        typer.echo(
+            "Could not read the input CSVs. Check UTF-8 encoding and consistent line endings.",
+            err=True,
+        )
         raise typer.Exit(code=1) from exc
 
     typer.echo(json.dumps(_mask_funnel_for_output(asdict(summary)), indent=2))
