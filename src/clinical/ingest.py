@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -103,6 +104,46 @@ def init_audit_table(con: duckdb.DuckDBPyConnection) -> None:
     )
 
 
+def _normalize_crlf_to_temp_if_needed(csv_path: Path) -> tuple[Path, Path | None]:
+    """Normalize CRLF line endings to LF in a temporary file when CR bytes are present."""
+    chunk_size = 1024 * 1024
+    has_cr = False
+    with csv_path.open("rb") as src:
+        while True:
+            chunk = src.read(chunk_size)
+            if not chunk:
+                break
+            if b"\r" in chunk:
+                has_cr = True
+                break
+    if not has_cr:
+        return csv_path, None
+
+    tmp = tempfile.NamedTemporaryFile(mode="wb", suffix=".csv", delete=False)
+    tmp_path = Path(tmp.name)
+    try:
+        with tmp, csv_path.open("rb") as src:
+            carry_cr = False
+            while True:
+                chunk = src.read(chunk_size)
+                if not chunk:
+                    break
+                if carry_cr:
+                    chunk = b"\r" + chunk
+                    carry_cr = False
+                if chunk.endswith(b"\r"):
+                    carry_cr = True
+                    chunk = chunk[:-1]
+                tmp.write(chunk.replace(b"\r\n", b"\n"))
+            if carry_cr:
+                tmp.write(b"\r")
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink()
+        raise
+    return tmp_path, tmp_path
+
+
 def ingest_dataset(
     con: duckdb.DuckDBPyConnection,
     data_dir: Path,
@@ -121,30 +162,36 @@ def ingest_dataset(
     # Preserve file order during parallel CSV reading so row_number() aligns with line order.
     con.execute("SET preserve_insertion_order = true")
 
-    con.execute(
-        f"""
-        CREATE TEMP TABLE {stage_table} AS
-        SELECT
-            row_number() OVER () AS _loaded_seq,
-            *
-        FROM read_csv(
-            {quote_literal(csv_path.resolve().as_posix())},
-            header = true,
-            auto_detect = false,
-            columns = {{{columns_map}}},
-            delim = ',',
-            quote = '"',
-            escape = '"',
-            comment = '',
-            all_varchar = true,
-            strict_mode = true,
-            store_rejects = true,
-            rejects_limit = 0,
-            rejects_table = {quote_literal(spec.rejects_table)},
-            rejects_scan = {quote_literal(spec.rejects_scan)}
+    read_path, temp_csv_path = _normalize_crlf_to_temp_if_needed(csv_path)
+    try:
+        con.execute(
+            f"""
+            CREATE TEMP TABLE {stage_table} AS
+            SELECT
+                row_number() OVER () AS _loaded_seq,
+                *
+            FROM read_csv(
+                {quote_literal(read_path.resolve().as_posix())},
+                header = true,
+                auto_detect = false,
+                columns = {{{columns_map}}},
+                delim = ',',
+                quote = '"',
+                escape = '"',
+                new_line = '\\n',
+                comment = '',
+                all_varchar = true,
+                strict_mode = true,
+                store_rejects = true,
+                rejects_limit = 0,
+                rejects_table = {quote_literal(spec.rejects_table)},
+                rejects_scan = {quote_literal(spec.rejects_scan)}
+            )
+            """
         )
-        """
-    )
+    finally:
+        if temp_csv_path is not None and temp_csv_path.exists():
+            temp_csv_path.unlink()
 
     loaded_rows = int(
         con.execute(f"SELECT COUNT(*) FROM {stage_table}").fetchone()[0]

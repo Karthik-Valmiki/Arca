@@ -583,3 +583,68 @@ def test_trimmed_patient_ids_identical_and_conflicting(tmp_path: Path) -> None:
     assert audit_map[("conditions.csv", RULE_V3_ORPHAN_PATIENT, ACTION_QUARANTINE)] == 1
     assert audit_map[("medications.csv", RULE_V3_ORPHAN_PATIENT, ACTION_QUARANTINE)] == 1
     assert audit_map[("observations.csv", RULE_V3_ORPHAN_PATIENT, ACTION_QUARANTINE)] == 1
+
+
+def test_stray_lf_in_crlf_csv_and_temp_cleanup_on_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Task 8: A stray LF in a CRLF CSV does not abort the run, and temp raw copies are deleted on success and failure."""
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    temp_root = tmp_path / "tmp_work"
+    data_dir.mkdir()
+    temp_root.mkdir()
+    monkeypatch.setenv("TMP", str(temp_root))
+    monkeypatch.setenv("TEMP", str(temp_root))
+
+    _create_valid_dataset(data_dir)
+    # Build patients.csv with 11 CRLF rows and a stray LF in the middle (line 7)
+    hdr = ",".join(PATIENTS_SPEC.required_columns)
+    rows = []
+    for i in range(1, 12):
+        r = _make_patient_row(patient_id=f"P{i:03d}")
+        rows.append(",".join(r[c] for c in PATIENTS_SPEC.required_columns))
+    crlf_with_stray_lf = (
+        hdr + "\r\n"
+        + "\r\n".join(rows[:5]) + "\r\n"
+        + rows[5] + "\n"
+        + "\r\n".join(rows[6:]) + "\r\n"
+    )
+    (data_dir / PATIENTS_SPEC.filename).write_bytes(crlf_with_stray_lf.encode("utf-8"))
+
+    # Update child tables to reference P001
+    _write_csv(
+        data_dir / CONDITIONS_SPEC.filename,
+        CONDITIONS_SPEC.required_columns,
+        [_make_condition_row(patient_id="P001")],
+    )
+    _write_csv(
+        data_dir / MEDICATIONS_SPEC.filename,
+        MEDICATIONS_SPEC.required_columns,
+        [_make_medication_row(patient_id="P001")],
+    )
+    _write_csv(
+        data_dir / OBSERVATIONS_SPEC.filename,
+        OBSERVATIONS_SPEC.required_columns,
+        [_make_observation_row(patient_id="P001")],
+    )
+
+    summary = run_pipeline(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
+    assert summary.all_accounting_ok
+    p_file = next(f for f in summary.files if f.source_file == "patients.csv")
+    assert p_file.loaded_rows == 11
+    assert list(temp_root.iterdir()) == []
+    assert not (out_dir / "staging.duckdb").exists()
+
+    # Failure case: temp raw copies and staging.duckdb must still be deleted
+    def _boom(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("Simulated mid-pipeline failure")
+
+    monkeypatch.setattr("clinical.pipeline.validate_all", _boom)
+    out_fail = tmp_path / "out_fail"
+    with pytest.raises(RuntimeError, match="Simulated mid-pipeline failure"):
+        run_pipeline(data_dir=data_dir, out_dir=out_fail, as_of_date=AS_OF)
+
+    assert list(temp_root.iterdir()) == []
+    assert not (out_fail / "staging.duckdb").exists()
+    assert not list(out_fail.glob("*.csv"))
