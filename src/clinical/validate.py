@@ -11,6 +11,7 @@ from clinical.config import (
     ACTION_FLAG_KEPT,
     ACTION_FLAG_NULLIFIED,
     ACTION_QUARANTINE,
+    CODE_REGEX,
     CONDITIONS_SPEC,
     DATE_TIMESTAMP_REGEX,
     MEDICATIONS_SPEC,
@@ -26,6 +27,7 @@ from clinical.config import (
     RULE_V7A_POST_DEATH_START,
     RULE_V7B_POST_DEATH_STOP,
     RULE_V8_INVALID_NUMERIC_VALUE,
+    RULE_V9_INVALID_CODE,
     DatasetSpec,
     quote_ident,
     quote_literal,
@@ -237,6 +239,7 @@ def _validate_interval_events(
     classified_table = f"_s2_{spec.name}_classified"
     start_parsed = _parse_date('r."START"')
     stop_parsed = _parse_date('r."STOP"')
+    code_invalid = f"NOT regexp_full_match(TRIM(r.\"CODE\"), {quote_literal(CODE_REGEX)})"
 
     con.execute(
         f"""
@@ -256,6 +259,7 @@ def _validate_interval_events(
                     WHEN {_is_blank('r."START"')} OR {start_parsed} IS NULL THEN {quote_literal(RULE_V4_INVALID_DATE)}
                     WHEN {start_parsed} < vp.patient_birthdate OR {start_parsed} > CAST({as_of_literal} AS DATE)
                         THEN {quote_literal(RULE_V5_DATE_OUT_OF_RANGE)}
+                    WHEN {code_invalid} THEN {quote_literal(RULE_V9_INVALID_CODE)}
                     ELSE NULL
                 END AS _quarantine_rule,
                 CASE
@@ -265,6 +269,7 @@ def _validate_interval_events(
                     WHEN {_is_blank('r."START"')} OR {start_parsed} IS NULL THEN 'START'
                     WHEN {start_parsed} < vp.patient_birthdate OR {start_parsed} > CAST({as_of_literal} AS DATE)
                         THEN 'START'
+                    WHEN {code_invalid} THEN 'CODE'
                     ELSE NULL
                 END AS _quarantine_col,
                 CASE
@@ -274,6 +279,7 @@ def _validate_interval_events(
                     WHEN {_is_blank('r."START"')} OR {start_parsed} IS NULL THEN 'Blank or invalid START'
                     WHEN {start_parsed} < vp.patient_birthdate OR {start_parsed} > CAST({as_of_literal} AS DATE)
                         THEN 'START before BIRTHDATE or after as-of date'
+                    WHEN {code_invalid} THEN 'Invalid CODE format'
                     ELSE NULL
                 END AS _quarantine_reason,
                 (
@@ -397,6 +403,7 @@ def validate_observations(
         "OR NOT isfinite(TRY_CAST(r.\"VALUE\" AS DOUBLE))"
         ")"
     )
+    code_invalid = f"NOT regexp_full_match(TRIM(r.\"CODE\"), {quote_literal(CODE_REGEX)})"
 
     con.execute(
         f"""
@@ -413,6 +420,7 @@ def validate_observations(
                 WHEN {date_parsed} < vp.patient_birthdate OR {date_parsed} > CAST({as_of_literal} AS DATE)
                     THEN {quote_literal(RULE_V5_DATE_OUT_OF_RANGE)}
                 WHEN {numeric_invalid} THEN {quote_literal(RULE_V8_INVALID_NUMERIC_VALUE)}
+                WHEN {code_invalid} THEN {quote_literal(RULE_V9_INVALID_CODE)}
                 ELSE NULL
             END AS _quarantine_rule,
             CASE
@@ -423,6 +431,7 @@ def validate_observations(
                 WHEN {date_parsed} < vp.patient_birthdate OR {date_parsed} > CAST({as_of_literal} AS DATE)
                     THEN 'DATE'
                 WHEN {numeric_invalid} THEN 'VALUE'
+                WHEN {code_invalid} THEN 'CODE'
                 ELSE NULL
             END AS _quarantine_col,
             CASE
@@ -433,6 +442,7 @@ def validate_observations(
                 WHEN {date_parsed} < vp.patient_birthdate OR {date_parsed} > CAST({as_of_literal} AS DATE)
                     THEN 'DATE before BIRTHDATE or after as-of date'
                 WHEN {numeric_invalid} THEN 'Blank, non-numeric, or non-finite VALUE for numeric observation'
+                WHEN {code_invalid} THEN 'Invalid CODE format'
                 ELSE NULL
             END AS _quarantine_reason
         FROM {OBSERVATIONS_SPEC.raw_table} r

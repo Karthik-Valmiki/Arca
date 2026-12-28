@@ -492,7 +492,7 @@ def _normalize_observations(
                 ELSE NULL
             END AS canonical_value,
             CASE
-                WHEN NOT _is_num THEN _unit_t
+                WHEN NOT _is_num THEN NULL
                 WHEN _code_t = '4548-4' THEN '%'
                 WHEN _code_t IN ('6768-6', '1742-6', '1920-8') THEN 'U/L'
                 WHEN _code_t = '10834-0' THEN 'g/dL'

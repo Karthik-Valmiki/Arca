@@ -29,6 +29,7 @@ _RULE_DESCRIPTIONS: dict[str, str] = {
     "V7A_POST_DEATH_START": "Event START/DATE occurs after patient post-V6 DEATHDATE (kept & flagged).",
     "V7B_POST_DEATH_STOP": "Event post-V6 STOP occurs after patient post-V6 DEATHDATE (kept & flagged).",
     "V8_INVALID_NUMERIC_VALUE": "Blank, non-numeric, or non-finite VALUE on numeric observation.",
+    "V9_INVALID_CODE": "CODE does not match ^[A-Za-z0-9.\\-]{1,32}$.",
     "N2_EXACT_DUPLICATE": "Exact duplicate row across all raw CSV columns removed (lowest line kept).",
     "N3_SEMANTIC_DUPLICATE": "Semantic duplicate event flagged and kept post-N2.",
     "N_DRUG_REGEX_FALLBACK": "Unseen RxNorm code normalized via Tier 2 regex cleaner.",

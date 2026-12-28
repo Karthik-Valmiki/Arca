@@ -21,6 +21,7 @@ from clinical.config import (
     SUPPRESSION_THRESHOLD,
     quote_literal,
 )
+from clinical.drugs import TIER_UNKNOWN, load_rxnorm_lookup
 
 
 class PrivacyError(RuntimeError):
@@ -310,7 +311,52 @@ def build_clean_staging_db(
         """
     )
 
-    # 3. clean_out.medications
+    # 3. clean_out.medications (keep ingredient only if in RxNorm lexicon or held by >= SUPPRESSION_THRESHOLD patients)
+    lexicon_ings = sorted(
+        {
+            ing
+            for entry in load_rxnorm_lookup().values()
+            for ing in entry["generic_ingredients"]  # type: ignore[attr-defined]
+        }
+    )
+    if lexicon_ings:
+        con.execute(
+            "CREATE TEMP TABLE _s4_rxnorm_lexicon AS SELECT unnest(?::VARCHAR[]) AS ing",
+            [lexicon_ings],
+        )
+    else:
+        con.execute("CREATE TEMP TABLE _s4_rxnorm_lexicon (ing VARCHAR)")
+
+    con.execute(
+        f"""
+        CREATE TEMP TABLE _s4_med_ing_allow AS
+        WITH ing_patients AS (
+            SELECT TRIM(t.ing) AS ing, COUNT(DISTINCT TRIM(m."PATIENT")) AS pat_cnt
+            FROM {MEDICATIONS_SPEC.norm_table} m
+            CROSS JOIN UNNEST(m.generic_ingredients) AS t(ing)
+            WHERE t.ing IS NOT NULL AND TRIM(t.ing) != ''
+            GROUP BY TRIM(t.ing)
+        )
+        SELECT ip.ing
+        FROM ing_patients ip
+        LEFT JOIN _s4_rxnorm_lexicon lex ON ip.ing = lex.ing
+        WHERE lex.ing IS NOT NULL OR ip.pat_cnt >= ?
+        """,
+        [SUPPRESSION_THRESHOLD],
+    )
+    con.execute(
+        f"""
+        CREATE TEMP TABLE _s4_med_filtered_ings AS
+        SELECT
+            m.source_row_num,
+            LIST(DISTINCT TRIM(t.ing) ORDER BY TRIM(t.ing)) AS kept_ingredients
+        FROM {MEDICATIONS_SPEC.norm_table} m
+        CROSS JOIN UNNEST(m.generic_ingredients) AS t(ing)
+        JOIN _s4_med_ing_allow a ON TRIM(t.ing) = a.ing
+        GROUP BY m.source_row_num
+        """
+    )
+
     m_start = _shift_date_sql("m.start_date", "ps.shift_days", shift_dates)
     m_stop = _shift_date_sql("m.stop_date", "ps.shift_days", shift_dates)
     m_age = _age_at_event_sql("pb.birth_date", "m.start_date")
@@ -321,16 +367,25 @@ def build_clean_staging_db(
             pt.token AS patient_token,
             et.token AS encounter_token,
             payt.token AS payer_token,
-            m."CODE" AS code,
-            m.generic_name,
-            m.generic_ingredients,
-            m.drug_norm_tier,
+            TRIM(m."CODE") AS code,
+            CASE
+                WHEN fi.kept_ingredients IS NOT NULL AND len(fi.kept_ingredients) > 0
+                THEN array_to_string(fi.kept_ingredients, ' + ')
+                ELSE 'unknown'
+            END AS generic_name,
+            COALESCE(fi.kept_ingredients, CAST([] AS VARCHAR[])) AS generic_ingredients,
+            CASE
+                WHEN fi.kept_ingredients IS NOT NULL AND len(fi.kept_ingredients) > 0
+                THEN m.drug_norm_tier
+                ELSE {quote_literal(TIER_UNKNOWN)}
+            END AS drug_norm_tier,
             {m_start} AS start_date,
             {m_stop} AS stop_date,
             {m_age} AS age_at_event
         FROM {MEDICATIONS_SPEC.norm_table} m
         JOIN _s4_tok_patient pt ON TRIM(m."PATIENT") = pt.raw_val
         JOIN _s4_patient_births pb ON TRIM(m."PATIENT") = pb.raw_id
+        LEFT JOIN _s4_med_filtered_ings fi ON m.source_row_num = fi.source_row_num
         LEFT JOIN _s4_tok_encounter et ON NULLIF(TRIM(m."ENCOUNTER"), '') = et.raw_val
         LEFT JOIN _s4_tok_payer payt ON NULLIF(TRIM(m."PAYER"), '') = payt.raw_val
         LEFT JOIN _s4_patient_shifts ps ON TRIM(m."PATIENT") = ps.raw_id
@@ -343,16 +398,30 @@ def build_clean_staging_db(
         """
     )
 
-    # 4. clean_out.observations (keep DESCRIPTION only when held by >= SUPPRESSION_THRESHOLD patients)
+    # 4. clean_out.observations (keep DESCRIPTION and text VALUE only when held by >= SUPPRESSION_THRESHOLD patients)
     con.execute(
         f"""
         CREATE TEMP TABLE _s4_obs_desc_allow AS
-        SELECT "CODE" AS code, "DESCRIPTION" AS description
+        SELECT TRIM("CODE") AS code, "DESCRIPTION" AS description
         FROM {OBSERVATIONS_SPEC.norm_table}
         WHERE "CODE" IS NOT NULL
           AND "DESCRIPTION" IS NOT NULL
           AND TRIM("DESCRIPTION") != ''
-        GROUP BY "CODE", "DESCRIPTION"
+        GROUP BY TRIM("CODE"), "DESCRIPTION"
+        HAVING COUNT(DISTINCT TRIM("PATIENT")) >= ?
+        """,
+        [SUPPRESSION_THRESHOLD],
+    )
+    con.execute(
+        f"""
+        CREATE TEMP TABLE _s4_obs_text_allow AS
+        SELECT TRIM("CODE") AS code, TRIM("VALUE") AS value_text
+        FROM {OBSERVATIONS_SPEC.norm_table}
+        WHERE NOT is_numeric
+          AND "CODE" IS NOT NULL
+          AND "VALUE" IS NOT NULL
+          AND TRIM("VALUE") != ''
+        GROUP BY TRIM("CODE"), TRIM("VALUE")
         HAVING COUNT(DISTINCT TRIM("PATIENT")) >= ?
         """,
         [SUPPRESSION_THRESHOLD],
@@ -365,11 +434,12 @@ def build_clean_staging_db(
         SELECT
             pt.token AS patient_token,
             et.token AS encounter_token,
-            o."CODE" AS code,
+            TRIM(o."CODE") AS code,
             CASE WHEN od.code IS NOT NULL THEN o."DESCRIPTION" ELSE NULL END AS description,
             o."TYPE" AS type,
             o.is_numeric,
             o.canonical_value,
+            CASE WHEN NOT o.is_numeric AND ov.code IS NOT NULL THEN TRIM(o."VALUE") ELSE NULL END AS value_text,
             o.canonical_unit,
             o.unit_norm_rule,
             {o_date} AS obs_date,
@@ -378,7 +448,9 @@ def build_clean_staging_db(
         JOIN _s4_tok_patient pt ON TRIM(o."PATIENT") = pt.raw_val
         JOIN _s4_patient_births pb ON TRIM(o."PATIENT") = pb.raw_id
         LEFT JOIN _s4_obs_desc_allow od
-               ON o."CODE" = od.code AND o."DESCRIPTION" = od.description
+               ON TRIM(o."CODE") = od.code AND o."DESCRIPTION" = od.description
+        LEFT JOIN _s4_obs_text_allow ov
+               ON TRIM(o."CODE") = ov.code AND TRIM(o."VALUE") = ov.value_text
         LEFT JOIN _s4_tok_encounter et ON NULLIF(TRIM(o."ENCOUNTER"), '') = et.raw_val
         LEFT JOIN _s4_patient_shifts ps ON TRIM(o."PATIENT") = ps.raw_id
         ORDER BY
@@ -433,7 +505,11 @@ def build_clean_staging_db(
         "_s4_patient_shifts",
         "_s4_patient_births",
         "_s4_cond_desc_allow",
+        "_s4_rxnorm_lexicon",
+        "_s4_med_ing_allow",
+        "_s4_med_filtered_ings",
         "_s4_obs_desc_allow",
+        "_s4_obs_text_allow",
     ):
         con.execute(f"DROP TABLE IF EXISTS {tmp_tbl}")
 

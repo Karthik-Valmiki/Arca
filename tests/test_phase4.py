@@ -1266,6 +1266,138 @@ def test_pii_checks_do_not_false_positive_and_catch_substrings(tmp_path: Path) -
         con.close()
 
 
+def test_stop_free_text_reaching_clean_db(tmp_path: Path) -> None:
+    """Task 3: Planted name in DESCRIPTION, UNITS, VALUE, and CODE appears nowhere in clean.duckdb or report;
+    non-numeric canonical_unit is NULL; rare non-lexicon drug -> unknown; invalid CODE quarantined;
+    value_text kept only for (code, value) held by 10+ patients."""
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+
+    patients = [_patient(f"P{i:03d}", birthdate="1980-01-01") for i in range(1, 13)]
+    patients[0]["FIRST"] = "Planted"
+    patients[0]["LAST"] = "FreeTextPerson"
+
+    conditions = [_condition(f"P{i:03d}", start="2020-01-01") for i in range(1, 13)]
+    # Planted name in conditions.DESCRIPTION (1 patient)
+    conditions.append(
+        _condition("P001", start="2020-02-01", code="99990001")
+        | {"DESCRIPTION": "Note for Planted FreeTextPerson"}
+    )
+    # Planted name in conditions.CODE (invalid code chars/spaces -> quarantined)
+    conditions.append(_condition("P001", start="2020-02-02", code="Planted FreeTextPerson"))
+
+    medications = [_medication(f"P{i:03d}", start="2020-01-01T08:00:00Z") for i in range(1, 13)]
+    # Planted name in medications.DESCRIPTION (1 patient, unseen code, non-lexicon ingredient)
+    medications.append(
+        _medication(
+            "P001",
+            start="2020-02-01T08:00:00Z",
+            code="9999001",
+            description="500 MG Planted FreeTextPerson Oral Tablet",
+        )
+    )
+    # Planted name in medications.CODE (invalid code -> quarantined)
+    medications.append(
+        _medication(
+            "P001",
+            start="2020-02-02T08:00:00Z",
+            code="Planted FreeTextPerson",
+            description="24 HR Metformin hydrochloride 500 MG",
+        )
+    )
+    # Non-lexicon drug held by 10+ patients -> kept
+    for i in range(1, 12):
+        medications.append(
+            _medication(
+                f"P{i:03d}",
+                start="2020-03-01T08:00:00Z",
+                code="9999002",
+                description="10 MG CommonNovelDrug Oral Tablet",
+            )
+        )
+
+    observations = [_observation(f"P{i:03d}", obs_date="2020-02-01T09:00:00Z") for i in range(1, 13)]
+    # Text observation held by 12 patients -> value_text kept, canonical_unit MUST be NULL
+    for i in range(1, 13):
+        observations.append(
+            _observation(
+                f"P{i:03d}",
+                obs_date="2020-02-03T09:00:00Z",
+                code="9999-9",
+                value="Negative",
+                units="score",
+                obs_type="text",
+            )
+        )
+    # Planted name in observations.DESCRIPTION, UNITS, and VALUE (1 patient)
+    observations.append(
+        _observation(
+            "P001",
+            obs_date="2020-02-04T09:00:00Z",
+            code="8888-8",
+            value="Planted FreeTextPerson",
+            units="Planted FreeTextPerson",
+            obs_type="text",
+        )
+        | {"DESCRIPTION": "Planted FreeTextPerson"}
+    )
+    # Planted name in observations.CODE (invalid code -> quarantined)
+    observations.append(
+        _observation(
+            "P001",
+            obs_date="2020-02-05T09:00:00Z",
+            code="Planted FreeTextPerson",
+            value="6.5",
+            units="%",
+            obs_type="numeric",
+        )
+    )
+
+    _write_all(data_dir, patients, conditions, medications, observations)
+    summary = run_pipeline(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
+    assert summary.all_accounting_ok
+
+    clean_bytes = (out_dir / "clean.duckdb").read_bytes()
+    assert b"Planted" not in clean_bytes
+    assert b"FreeTextPerson" not in clean_bytes
+    assert b"Planted FreeTextPerson" not in clean_bytes
+
+    report_text = (out_dir / "run_report.md").read_text(encoding="utf-8")
+    assert "Planted" not in report_text
+    assert "FreeTextPerson" not in report_text
+
+    con = duckdb.connect(str(out_dir / "clean.duckdb"), read_only=True)
+    try:
+        # Non-numeric canonical_unit is NULL
+        non_num_units = con.execute(
+            "SELECT DISTINCT canonical_unit FROM observations WHERE NOT is_numeric"
+        ).fetchall()
+        assert non_num_units == [(None,)]
+
+        # value_text kept for >=10 patients, NULL for <10 patients
+        kept_text = con.execute(
+            "SELECT DISTINCT value_text FROM observations WHERE code = '9999-9'"
+        ).fetchall()
+        assert kept_text == [("Negative",)]
+        rare_text = con.execute(
+            "SELECT value_text FROM observations WHERE code = '8888-8'"
+        ).fetchall()
+        assert rare_text == [(None,)]
+
+        # Rare non-lexicon drug -> unknown; common (>=10) non-lexicon drug -> kept
+        rare_med = con.execute(
+            "SELECT generic_name, generic_ingredients, drug_norm_tier FROM medications WHERE code = '9999001'"
+        ).fetchall()
+        assert rare_med == [("unknown", [], "unknown")]
+        common_med = con.execute(
+            "SELECT DISTINCT generic_name FROM medications WHERE code = '9999002'"
+        ).fetchall()
+        assert common_med == [("commonnoveldrug",)]
+    finally:
+        con.close()
+
+
 
 
 

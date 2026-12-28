@@ -90,6 +90,7 @@ _EXPECTED_CLEAN_SCHEMAS: dict[str, tuple[str, ...]] = {
         "type",
         "is_numeric",
         "canonical_value",
+        "value_text",
         "canonical_unit",
         "unit_norm_rule",
         "obs_date",
