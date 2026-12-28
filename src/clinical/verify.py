@@ -377,11 +377,16 @@ def run_sql_pii_scan(con: duckdb.DuckDBPyConnection) -> int:
             q_col = quote_ident(col_name)
             sub_rows = con.execute(
                 f"""
-                SELECT p.category, COUNT(*)
-                FROM clean_out.{table_name} t
+                WITH distinct_vals AS (
+                    SELECT LOWER(t.{q_col}) AS val_lower, COUNT(*) AS row_cnt
+                    FROM clean_out.{table_name} t
+                    WHERE t.{q_col} IS NOT NULL
+                    GROUP BY LOWER(t.{q_col})
+                )
+                SELECT p.category, SUM(d.row_cnt)
+                FROM distinct_vals d
                 JOIN _s5_pii_sub p
-                  ON CONTAINS(LOWER(t.{q_col}), p.val_lower)
-                WHERE t.{q_col} IS NOT NULL
+                  ON CONTAINS(d.val_lower, p.val_lower)
                 GROUP BY p.category
                 """
             ).fetchall()
@@ -411,13 +416,19 @@ def run_sql_pii_scan(con: duckdb.DuckDBPyConnection) -> int:
 
     ing_sub = con.execute(
         """
-        SELECT p.category, COUNT(*)
-        FROM (
-            SELECT UNNEST(generic_ingredients) AS ing
-            FROM clean_out.medications
-        ) t
+        WITH distinct_ings AS (
+            SELECT LOWER(ing) AS val_lower, COUNT(*) AS row_cnt
+            FROM (
+                SELECT UNNEST(generic_ingredients) AS ing
+                FROM clean_out.medications
+            ) u
+            WHERE ing IS NOT NULL
+            GROUP BY LOWER(ing)
+        )
+        SELECT p.category, SUM(d.row_cnt)
+        FROM distinct_ings d
         JOIN _s5_pii_sub p
-          ON CONTAINS(LOWER(t.ing), p.val_lower)
+          ON CONTAINS(d.val_lower, p.val_lower)
         GROUP BY p.category
         """
     ).fetchall()
