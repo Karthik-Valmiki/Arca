@@ -13,6 +13,7 @@ from typer.testing import CliRunner
 
 from clinical.cli import app
 from clinical.config import (
+    ACTION_DUPLICATE_REMOVED,
     ACTION_FLAG_KEPT,
     ACTION_FLAG_NULLIFIED,
     ACTION_QUARANTINE,
@@ -21,6 +22,7 @@ from clinical.config import (
     MEDICATIONS_SPEC,
     OBSERVATIONS_SPEC,
     PATIENTS_SPEC,
+    RULE_N2_EXACT_DUPLICATE,
     RULE_S1_CSV_STRUCTURAL,
     RULE_V1_BLANK_KEY,
     RULE_V2_CONFLICTING_PATIENT_ID,
@@ -35,7 +37,7 @@ from clinical.config import (
     VALID_AUDIT_ACTIONS,
 )
 from clinical.ingest import IngestValidationError
-from clinical.pipeline import run_staging_only as run_phase1
+from clinical.pipeline import run_pipeline, run_staging_only as run_phase1
 
 AS_OF = date(2026, 12, 28)
 runner = CliRunner()
@@ -492,3 +494,92 @@ def test_cli_run_outputs_valid_json_and_recreates_db(tmp_path: Path) -> None:
         assert con.execute("SELECT COUNT(*) FROM patients").fetchone()[0] == 1
     finally:
         con.close()
+
+
+def test_trimmed_patient_ids_identical_and_conflicting(tmp_path: Path) -> None:
+    """Task 1: 'P1' vs ' P1' (and trailing spaces) trim once before validation, dedup, and joins."""
+    # Case 1: Identical rows with 'P1' and ' P1' -> deduped to 1 patient; child ' P1 ' joins cleanly.
+    data_ident = tmp_path / "data_ident"
+    out_ident = tmp_path / "out_ident"
+    data_ident.mkdir()
+    _write_csv(
+        data_ident / PATIENTS_SPEC.filename,
+        PATIENTS_SPEC.required_columns,
+        [
+            _make_patient_row(patient_id="P1", birthdate="1980-01-15", first="Alice"),
+            _make_patient_row(patient_id=" P1", birthdate="1980-01-15", first="Alice"),
+        ],
+    )
+    _write_csv(
+        data_ident / CONDITIONS_SPEC.filename,
+        CONDITIONS_SPEC.required_columns,
+        [
+            _make_condition_row(patient_id=" P1", start="2020-05-01"),
+            _make_condition_row(patient_id="P1 ", start="2020-05-01"),
+        ],
+    )
+    _write_csv(
+        data_ident / MEDICATIONS_SPEC.filename,
+        MEDICATIONS_SPEC.required_columns,
+        [_make_medication_row(patient_id=" P1 ")],
+    )
+    _write_csv(
+        data_ident / OBSERVATIONS_SPEC.filename,
+        OBSERVATIONS_SPEC.required_columns,
+        [_make_observation_row(patient_id=" P1")],
+    )
+
+    summary_ident = run_pipeline(data_dir=data_ident, out_dir=out_ident, as_of_date=AS_OF)
+    assert summary_ident.all_accounting_ok
+    assert summary_ident.cohort_invariance_ok
+    by_file = {f.source_file: f for f in summary_ident.files}
+    assert by_file["patients.csv"].quarantined_s2 == 0
+    assert by_file["patients.csv"].duplicates_removed_s3 == 1
+    assert by_file["patients.csv"].clean_rows == 1
+    assert by_file["conditions.csv"].quarantined_s2 == 0
+    assert by_file["conditions.csv"].duplicates_removed_s3 == 1
+    assert by_file["conditions.csv"].clean_rows == 1
+    assert by_file["medications.csv"].quarantined_s2 == 0
+    assert by_file["medications.csv"].clean_rows == 1
+    assert by_file["observations.csv"].quarantined_s2 == 0
+    assert by_file["observations.csv"].clean_rows == 1
+    assert summary_ident.cohort_funnel.step4_hba1c_gt_5_7_after_first_metformin == 1
+
+    # Case 2: Conflicting rows with 'P1' and ' P1' -> both quarantined by V2, child quarantined by V3.
+    data_conf = tmp_path / "data_conf"
+    out_conf = tmp_path / "out_conf"
+    data_conf.mkdir()
+    _write_csv(
+        data_conf / PATIENTS_SPEC.filename,
+        PATIENTS_SPEC.required_columns,
+        [
+            _make_patient_row(patient_id="P1", birthdate="1980-01-15", first="Alice"),
+            _make_patient_row(patient_id=" P1", birthdate="1980-01-15", first="Alicia"),
+        ],
+    )
+    _write_csv(
+        data_conf / CONDITIONS_SPEC.filename,
+        CONDITIONS_SPEC.required_columns,
+        [_make_condition_row(patient_id=" P1")],
+    )
+    _write_csv(
+        data_conf / MEDICATIONS_SPEC.filename,
+        MEDICATIONS_SPEC.required_columns,
+        [_make_medication_row(patient_id="P1")],
+    )
+    _write_csv(
+        data_conf / OBSERVATIONS_SPEC.filename,
+        OBSERVATIONS_SPEC.required_columns,
+        [_make_observation_row(patient_id=" P1 ")],
+    )
+
+    summary_conf = run_pipeline(data_dir=data_conf, out_dir=out_conf, as_of_date=AS_OF)
+    assert summary_conf.all_accounting_ok
+    audit_map = {
+        (a.source_file, a.rule_code, a.action): a.count
+        for a in summary_conf.audit_summary
+    }
+    assert audit_map[("patients.csv", RULE_V2_CONFLICTING_PATIENT_ID, ACTION_QUARANTINE)] == 2
+    assert audit_map[("conditions.csv", RULE_V3_ORPHAN_PATIENT, ACTION_QUARANTINE)] == 1
+    assert audit_map[("medications.csv", RULE_V3_ORPHAN_PATIENT, ACTION_QUARANTINE)] == 1
+    assert audit_map[("observations.csv", RULE_V3_ORPHAN_PATIENT, ACTION_QUARANTINE)] == 1

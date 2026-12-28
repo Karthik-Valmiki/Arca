@@ -170,6 +170,9 @@ def ingest_dataset(
         con.execute(f"SELECT COUNT(*) FROM {dedup_rej_table}").fetchone()[0]
     )
 
+    key_col = "Id" if spec.name == "patients" else "PATIENT"
+    q_key = f'"{key_col}"'
+
     if structural_rejects > 0:
         con.execute(
             f"""
@@ -211,7 +214,7 @@ def ingest_dataset(
             )
             SELECT
                 CAST(t._loaded_seq + 1 + COALESCE(th.cum_rejects, 0) AS BIGINT) AS source_row_num,
-                t.* EXCLUDE (_loaded_seq)
+                t.* EXCLUDE (_loaded_seq) REPLACE (TRIM(t.{q_key}) AS {q_key})
             FROM {stage_table} t
             ASOF LEFT JOIN thresholds th
                 ON (t._loaded_seq - 1) >= th.threshold
@@ -223,7 +226,7 @@ def ingest_dataset(
             CREATE TABLE {spec.raw_table} AS
             SELECT
                 CAST(_loaded_seq + 1 AS BIGINT) AS source_row_num,
-                * EXCLUDE (_loaded_seq)
+                * EXCLUDE (_loaded_seq) REPLACE (TRIM({q_key}) AS {q_key})
             FROM {stage_table}
             """
         )
