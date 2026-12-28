@@ -65,8 +65,8 @@ curl http://127.0.0.1:8000/query/research-question
 
 Arca isolates offline data preparation from online querying:
 
-- **Offline ELT (`S1`–`S5`)**: Ingests CSVs as `VARCHAR` (`S1`), applies fixed-precedence validation (`S2`), deduplicates and normalizes drugs/units (`S3`), de-identifies identifiers via domain-separated HMAC-SHA256 with deterministic per-patient date shifting (`S4`), and verifies row accounting, cohort invariance, and 3-layer PII absence before atomically swapping `clean.duckdb` (`S5`).
-- **Online Query Plane**: Opens `clean.duckdb` in `read_only` mode with `enable_external_access=false`, enforces strict Pydantic input allowlists, and returns identical withheld responses for `0–9` patient matches.
+- **Offline ELT (`S1`–`S5`)**: Trims patient IDs and ingests CSVs as `VARCHAR` (`S1`), applies fixed-precedence validation (`S2`), deduplicates and normalizes drugs/units (`S3`), de-identifies identifiers via domain-separated HMAC-SHA256 (secret at `./.arca_secret`) with deterministic per-patient date shifting and suppression of rare free text (`S4`), and verifies row accounting, cohort invariance, and 3-layer PII absence before masking `1–9` audit counts and atomically swapping `clean.duckdb` (`S5`).
+- **Online Query Plane**: Opens `clean.duckdb` in `read_only` mode with `enable_external_access=false`, enforces strict Pydantic input schemas (`STRICT_VALUE_ALLOWLIST` is `False` by default in `config.py`), masks `1–9` audit counts, and returns identical withheld responses for `0–9` patient matches.
 
 ## Expected Input
 
@@ -86,7 +86,7 @@ Input directories must contain four UTF-8 CSV files with consistent line endings
 | `clinical run` | `--data` | Required | Directory containing the four input CSV files |
 | `clinical run` | `--out` | `./output` | Output directory for `clean.duckdb` and `run_report.md` |
 | `clinical run` | `--as-of` | Today | Reference date (`YYYY-MM-DD`) for future-date checks |
-| `clinical run` | `--secret-file` | `<out>/.hmac_secret` | HMAC secret path (`CLINICAL_HMAC_SECRET` overrides) |
+| `clinical run` | `--secret-file` | `./.arca_secret` | HMAC secret path (`CLINICAL_HMAC_SECRET` overrides; outside `output/`) |
 | `clinical run` | `--shift-dates` / `--no-shift-dates` | `--shift-dates` | Toggle deterministic non-zero per-patient date shifting |
 | `clinical serve` | `--db` | `./output/clean.duckdb` | Path to the prepared read-only database |
 | `clinical serve` | `--host` | `127.0.0.1` | Bind host |
@@ -95,7 +95,7 @@ Input directories must contain four UTF-8 CSV files with consistent line endings
 ## Testing
 
 ```bash
-# Full suite (34 tests)
+# Full suite (40 tests)
 uv run pytest -v
 
 # T1-T5 bad-input and suppression suite
