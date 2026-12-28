@@ -21,6 +21,7 @@ from clinical.config import (
     PATIENTS_SPEC,
     RULE_N2_EXACT_DUPLICATE,
     RULE_N3_SEMANTIC_DUPLICATE,
+    RULE_N_DRUG_CODE_DESC_MISMATCH,
     RULE_N_DRUG_REGEX_FALLBACK,
     RULE_N_DRUG_UNKNOWN,
     RULE_U1_HBA1C_BAD_UNIT,
@@ -532,5 +533,54 @@ def test_cohort_funnel_leap_year_strict_after_and_v7b_regression(tmp_path: Path)
         assert med_line6_rules[RULE_V6_STOP] == ACTION_FLAG_NULLIFIED
         assert med_line6_rules[RULE_V7A_POST_DEATH_START] == ACTION_FLAG_KEPT
         assert RULE_V7B_POST_DEATH_STOP not in med_line6_rules
+    finally:
+        con.close()
+
+
+def test_drug_code_description_mismatch_and_brand_only_fallback(tmp_path: Path) -> None:
+    """Code 314076 (lisinopril in JSON) with Atorvastatin description normalizes to atorvastatin and logs mismatch."""
+    res = normalize_drug_pair("314076", "Atorvastatin 10 MG Oral Tablet")
+    assert res.drug_norm_tier == TIER2_REGEX
+    assert res.audit_rule_code == RULE_N_DRUG_CODE_DESC_MISMATCH
+    assert res.generic_ingredients == ["atorvastatin"]
+    assert res.generic_name == "atorvastatin"
+
+    # Brand-only description yielding empty regex result keeps Tier 1 lookup
+    brand_only = normalize_drug_pair("314076", "10 MG Oral Tablet [Prinivil]")
+    assert brand_only.drug_norm_tier == TIER1_RXNORM
+    assert brand_only.audit_rule_code is None
+    assert brand_only.generic_ingredients == ["lisinopril"]
+
+    # End-to-end audit check
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+    _write_all(
+        data_dir,
+        patients=[_patient("P1")],
+        conditions=[_condition("P1")],
+        medications=[
+            _medication("P1", code="314076", description="Atorvastatin 10 MG Oral Tablet"),
+        ],
+        observations=[_observation("P1")],
+    )
+    summary = run_phase1(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
+    assert summary.all_accounting_ok
+    con = duckdb.connect(str(out_dir / "staging.duckdb"), read_only=True)
+    try:
+        row = con.execute(
+            "SELECT generic_name, generic_ingredients, drug_norm_tier FROM norm_medications"
+        ).fetchone()
+        assert row == ("atorvastatin", ["atorvastatin"], TIER2_REGEX)
+        audits = con.execute(
+            "SELECT rule_code, action, reason FROM audit WHERE source_file = 'medications.csv'"
+        ).fetchall()
+        assert audits == [
+            (
+                RULE_N_DRUG_CODE_DESC_MISMATCH,
+                ACTION_FLAG_KEPT,
+                "Medication CODE disagrees with DESCRIPTION; normalized from DESCRIPTION",
+            )
+        ]
     finally:
         con.close()

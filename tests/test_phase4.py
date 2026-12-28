@@ -931,6 +931,227 @@ def test_cli_run_mixed_line_endings_exits_1_and_preserves_existing_db(
     assert existing_db.read_bytes() == sentinel_bytes
 
 
+def test_code_desc_mismatch_appears_in_catalog_and_not_lisinopril(tmp_path: Path) -> None:
+    """10+ patients with code 314076 and Atorvastatin description expose atorvastatin in /catalog."""
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+
+    patients = [_patient(f"P{i:03d}", birthdate="1965-01-01") for i in range(1, 12)]
+    conditions = [_condition(f"P{i:03d}", code="53741008", start="2018-01-01") for i in range(1, 12)]
+    medications = []
+    for i in range(1, 12):
+        m = _medication(f"P{i:03d}", code="314076", start="2019-01-01T08:00:00Z")
+        m["DESCRIPTION"] = "Atorvastatin 10 MG Oral Tablet"
+        medications.append(m)
+    observations = [_observation(f"P{i:03d}", obs_date="2020-01-01T08:00:00Z", value="6.5") for i in range(1, 12)]
+
+    _write_all(data_dir, patients, conditions, medications, observations)
+    run_pipeline(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
+
+    with TestClient(create_app(out_dir / "clean.duckdb")) as client:
+        cat = client.get("/catalog").json()
+        assert "atorvastatin" in cat["drugs"]
+        assert "lisinopril" not in cat["drugs"]
+
+
+def test_q1_drug_after_first_diagnosis_and_age_at_as_of_invariant(tmp_path: Path) -> None:
+    """Q1-style query: drug_after_first_diagnosis=True and age_basis='as_of' match exact count across shift/no-shift."""
+    data_dir = tmp_path / "data"
+    out_shifted = tmp_path / "out_shifted"
+    out_unshifted = tmp_path / "out_unshifted"
+    data_dir.mkdir()
+
+    # AS_OF is 2026-12-28. 1971-12-28 is age 55; 1971-12-29 is age 54; 1972-02-29 (leap year) is age 54.
+    patients = []
+    conditions = []
+    medications = []
+    observations = []
+
+    for i in range(1, 13):
+        pid = f"P{i:03d}"
+        bd = "1971-12-28" if i <= 10 else ("1971-12-29" if i == 11 else "1960-02-29")
+        patients.append(_patient(pid, birthdate=bd))
+        c = _condition(pid, code="53741008", start="2019-06-01")
+        c["DESCRIPTION"] = "Coronary arteriosclerosis"
+        conditions.append(c)
+
+        # P012 gets drug BEFORE diagnosis (2019-05-01), so excluded by drug_after_first_diagnosis
+        med_start = "2019-05-01T08:00:00Z" if i == 12 else "2020-01-01T08:00:00Z"
+        m = _medication(pid, code="314076", start=med_start)
+        m["DESCRIPTION"] = "Atorvastatin 10 MG Oral Tablet"
+        medications.append(m)
+
+        o = _observation(pid, code="2093-3", obs_date="2020-06-01T08:00:00Z", value="190", units="mg/dL")
+        o["DESCRIPTION"] = "Cholesterol"
+        observations.append(o)
+
+    _write_all(data_dir, patients, conditions, medications, observations)
+    run_pipeline(data_dir=data_dir, out_dir=out_shifted, as_of_date=AS_OF, shift_dates=True)
+    run_pipeline(data_dir=data_dir, out_dir=out_unshifted, as_of_date=AS_OF, shift_dates=False)
+
+    # Check age_at_as_of column invariance including leap-year patient P012
+    con_s = duckdb.connect(str(out_shifted / "clean.duckdb"), read_only=True)
+    con_u = duckdb.connect(str(out_unshifted / "clean.duckdb"), read_only=True)
+    try:
+        ages_s = sorted(r[0] for r in con_s.execute("SELECT age_at_as_of FROM patients").fetchall())
+        ages_u = sorted(r[0] for r in con_u.execute("SELECT age_at_as_of FROM patients").fetchall())
+        assert ages_s == ages_u
+        assert ages_s == [54] + [55] * 10 + [66]
+    finally:
+        con_s.close()
+        con_u.close()
+
+    payload = {
+        "diagnosis_code": "53741008",
+        "drug_ingredient": "atorvastatin",
+        "drug_after_first_diagnosis": True,
+        "min_age": 55,
+        "age_basis": "as_of",
+        "lab": {
+            "code": "2093-3",
+            "operator": ">=",
+            "value": 190.0,
+            "unit": "mg/dL",
+            "drug_anchor": "first",
+        },
+    }
+    with TestClient(create_app(out_shifted / "clean.duckdb")) as cs, TestClient(
+        create_app(out_unshifted / "clean.duckdb")
+    ) as cu:
+        rs = cs.post("/query/count", json=payload)
+        ru = cu.post("/query/count", json=payload)
+        assert rs.status_code == 200
+        assert ru.status_code == 200
+        assert rs.json() == ru.json() == {"suppressed": False, "patient_count": 10, "reason": None}
+
+
+def test_q2_multi_diagnosis_any_and_90d_window_after_any_drug(tmp_path: Path) -> None:
+    """Q2-style query: diagnosis_codes ANY + drug_anchor='any' + max_days_after_drug=90 includes day 90 and excludes day 91."""
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+
+    patients = [_patient(f"P{i:03d}", birthdate="1980-01-01") for i in range(1, 13)]
+    conditions = []
+    medications = []
+    observations = []
+
+    for i in range(1, 13):
+        pid = f"P{i:03d}"
+        # Alternate between 709044004 and 431855005
+        cond_code = "709044004" if i % 2 == 1 else "431855005"
+        c = _condition(pid, code=cond_code, start="2019-01-01")
+        c["DESCRIPTION"] = "CKD"
+        conditions.append(c)
+
+        # First furosemide at 2020-01-01; P011 gets a second furosemide at 2021-01-01 (tests drug_anchor='any')
+        m1 = _medication(pid, code="197884", start="2020-01-01T08:00:00Z")
+        m1["DESCRIPTION"] = "Furosemide 40 MG Oral Tablet"
+        medications.append(m1)
+        if i == 11:
+            m2 = _medication(pid, code="197884", start="2021-01-01T08:00:00Z")
+            m2["DESCRIPTION"] = "Furosemide 40 MG Oral Tablet"
+            medications.append(m2)
+
+        # 2020 is leap year: Jan 1 + 90 days = 2020-03-31; +91 days = 2020-04-01.
+        # P012 gets obs at day 91 (excluded); P011 gets obs 10 days after 2nd drug (2021-01-11 -> included!).
+        if i == 11:
+            obs_dt = "2021-01-11T08:00:00Z"
+        elif i == 12:
+            obs_dt = "2020-04-01T08:00:00Z"
+        elif i == 10:
+            obs_dt = "2020-03-31T08:00:00Z"  # exactly day 90 -> included
+        else:
+            obs_dt = "2020-02-01T08:00:00Z"
+        o = _observation(pid, code="2160-0", obs_date=obs_dt, value="1.5", units="mg/dL")
+        o["DESCRIPTION"] = "Creatinine"
+        observations.append(o)
+
+    _write_all(data_dir, patients, conditions, medications, observations)
+    run_pipeline(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF, shift_dates=True)
+
+    payload = {
+        "diagnosis_codes": ["709044004", "431855005"],
+        "diagnosis_match": "any",
+        "drug_ingredient": "furosemide",
+        "min_age": 18,
+        "age_basis": "as_of",
+        "lab": {
+            "code": "2160-0",
+            "operator": ">=",
+            "value": 1.5,
+            "unit": "mg/dL",
+            "drug_anchor": "any",
+            "max_days_after_drug": 90,
+        },
+    }
+    with TestClient(create_app(out_dir / "clean.duckdb")) as client:
+        resp = client.post("/query/count", json=payload)
+        assert resp.status_code == 200
+        # P001..P011 match (11 patients); P012 at day 91 excluded
+        assert resp.json() == {"suppressed": False, "patient_count": 11, "reason": None}
+
+
+def test_q3_alive_at_obs_invariant_under_date_shifting(tmp_path: Path) -> None:
+    """Q3-style query: alive_at_obs=True excludes patients whose death_date < obs_date and is date-shift invariant."""
+    data_dir = tmp_path / "data"
+    out_shifted = tmp_path / "out_shifted"
+    out_unshifted = tmp_path / "out_unshifted"
+    data_dir.mkdir()
+
+    patients = []
+    conditions = []
+    medications = []
+    observations = []
+
+    for i in range(1, 13):
+        pid = f"P{i:03d}"
+        # P011 died on obs_date (included: obs_date <= death_date); P012 died before obs_date (excluded)
+        death = ""
+        if i == 11:
+            death = "2020-02-01"
+        elif i == 12:
+            death = "2020-01-15"
+        p = _patient(pid, birthdate="1980-01-01")
+        p["DEATHDATE"] = death
+        patients.append(p)
+        c = _condition(pid, code="91302008", start="2020-01-01")
+        c["DESCRIPTION"] = "Sepsis"
+        conditions.append(c)
+        m = _medication(pid, code="211236", start="2020-01-02T08:00:00Z")
+        m["DESCRIPTION"] = "Ceftriaxone 250 MG Injectable Solution"
+        medications.append(m)
+        o = _observation(pid, code="1988-5", obs_date="2020-02-01T08:00:00Z", value="50", units="mg/L")
+        o["DESCRIPTION"] = "CRP"
+        observations.append(o)
+
+    _write_all(data_dir, patients, conditions, medications, observations)
+    run_pipeline(data_dir=data_dir, out_dir=out_shifted, as_of_date=AS_OF, shift_dates=True)
+    run_pipeline(data_dir=data_dir, out_dir=out_unshifted, as_of_date=AS_OF, shift_dates=False)
+
+    payload = {
+        "diagnosis_code": "91302008",
+        "drug_ingredient": "ceftriaxone",
+        "lab": {
+            "code": "1988-5",
+            "operator": ">=",
+            "value": 50.0,
+            "unit": "mg/L",
+            "drug_anchor": "first",
+            "alive_at_obs": True,
+        },
+    }
+    with TestClient(create_app(out_shifted / "clean.duckdb")) as cs, TestClient(
+        create_app(out_unshifted / "clean.duckdb")
+    ) as cu:
+        rs = cs.post("/query/count", json=payload)
+        ru = cu.post("/query/count", json=payload)
+        assert rs.status_code == 200
+        assert ru.status_code == 200
+        assert rs.json() == ru.json() == {"suppressed": False, "patient_count": 11, "reason": None}
+
+
 
 
 
