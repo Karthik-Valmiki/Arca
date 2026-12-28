@@ -584,3 +584,73 @@ def test_drug_code_description_mismatch_and_brand_only_fallback(tmp_path: Path) 
         ]
     finally:
         con.close()
+
+
+def test_drug_brand_name_mapping_before_mismatch(tmp_path: Path) -> None:
+    """Task 4: Brand names map to generics before the code/description mismatch check."""
+    # Known matching code 860975 (metformin) with brand-only descriptions -> Tier 1, no mismatch
+    for desc in (
+        "500 MG Oral Tablet [Glucophage]",
+        "Glucophage XR 500 MG Extended Release Oral Tablet",
+        "Fortamet 1000 MG Oral Tablet",
+        "Glumetza 500 MG Oral Tablet",
+        "Riomet 500 MG/5 ML Oral Solution",
+    ):
+        res = normalize_drug_pair("860975", desc)
+        assert res.drug_norm_tier == TIER1_RXNORM
+        assert res.audit_rule_code is None
+        assert res.generic_ingredients == ["metformin"]
+
+    # Known mismatching code 314076 (lisinopril) with brand descriptions -> mismatch -> brand generics
+    m1 = normalize_drug_pair("314076", "500 MG Oral Tablet [Glucophage]")
+    assert m1.drug_norm_tier == TIER2_REGEX
+    assert m1.audit_rule_code == RULE_N_DRUG_CODE_DESC_MISMATCH
+    assert m1.generic_ingredients == ["metformin"]
+
+    m2 = normalize_drug_pair("314076", "50 MG / 1000 MG Oral Tablet [Janumet]")
+    assert m2.drug_norm_tier == TIER2_REGEX
+    assert m2.audit_rule_code == RULE_N_DRUG_CODE_DESC_MISMATCH
+    assert m2.generic_ingredients == ["metformin", "sitagliptin"]
+    assert m2.generic_name == "metformin + sitagliptin"
+
+    # Unknown codes -> Tier 2 fallback with mapped generics
+    for brand_desc in (
+        "500 MG Oral Tablet [Glucophage]",
+        "Fortamet 1000 MG Oral Tablet",
+        "Glumetza 500 MG Oral Tablet",
+        "Riomet 500 MG/5 ML Oral Solution",
+    ):
+        u = normalize_drug_pair("9999995", brand_desc)
+        assert u.drug_norm_tier == TIER2_REGEX
+        assert u.audit_rule_code == RULE_N_DRUG_REGEX_FALLBACK
+        assert u.generic_ingredients == ["metformin"]
+
+    u_jan = normalize_drug_pair("9999996", "Janumet XR 100 MG / 1000 MG Extended Release Oral Tablet")
+    assert u_jan.drug_norm_tier == TIER2_REGEX
+    assert u_jan.audit_rule_code == RULE_N_DRUG_REGEX_FALLBACK
+    assert u_jan.generic_ingredients == ["metformin", "sitagliptin"]
+    assert u_jan.generic_name == "metformin + sitagliptin"
+
+    # End-to-end with 10+ patients so Janumet's sitagliptin also reaches clean.duckdb
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+    patients = [_patient(f"P{i:03d}") for i in range(1, 12)]
+    conditions = [_condition(f"P{i:03d}") for i in range(1, 12)]
+    medications = [
+        _medication(f"P{i:03d}", code="314076", description="50 MG / 1000 MG Oral Tablet [Janumet]")
+        for i in range(1, 12)
+    ]
+    observations = [_observation(f"P{i:03d}") for i in range(1, 12)]
+    _write_all(data_dir, patients, conditions, medications, observations)
+
+    summary = run_pipeline(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
+    assert summary.all_accounting_ok
+    con = duckdb.connect(str(out_dir / "clean.duckdb"), read_only=True)
+    try:
+        rows = con.execute(
+            "SELECT DISTINCT generic_name, generic_ingredients FROM medications"
+        ).fetchall()
+        assert rows == [("metformin + sitagliptin", ["metformin", "sitagliptin"])]
+    finally:
+        con.close()

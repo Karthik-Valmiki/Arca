@@ -19,10 +19,22 @@ TIER2_REGEX = "tier2_regex"
 TIER_UNKNOWN = "unknown"
 
 _BRAND_TAG_RE = re.compile(r"\[[^\]]*\]")
+_BRAND_TO_GENERICS: dict[str, tuple[str, ...]] = {
+    "glucophage": ("metformin",),
+    "fortamet": ("metformin",),
+    "glumetza": ("metformin",),
+    "riomet": ("metformin",),
+    "janumet": ("metformin", "sitagliptin"),
+}
+_BRAND_TOKEN_RE = re.compile(
+    r"\b(" + "|".join(re.escape(brand) for brand in _BRAND_TO_GENERICS) + r")(?:\s+xr)?\b",
+    re.IGNORECASE,
+)
 _REG_PREFIX_RE = re.compile(r"\b(?:NDA|ANDA)\d+\b", re.IGNORECASE)
 _DURATION_PREFIX_RE = re.compile(r"\b\d+\s*HR\b", re.IGNORECASE)
 _DOSE_RE = re.compile(
-    r"\b\d+(?:\.\d+)?\s*(?:MG|MCG|G|ML|L|UNT|UNIT|MEQ|MMOL|HR|ACTUAT|%)(?:/\S+)?\b",
+    r"\b\d+(?:\.\d+)?\s*(?:MG|MCG|G|ML|L|UNT|UNIT|MEQ|MMOL|HR|ACTUAT|%)"
+    r"(?:\s*/\s*\d+(?:\.\d+)?\s*(?:MG|MCG|G|ML|L|UNT|UNIT|MEQ|MMOL|HR|ACTUAT|%)|/\S+)?\b",
     re.IGNORECASE,
 )
 _LEADING_QTY_RE = re.compile(r"^\s*\d+(?:\.\d+)?\s+")
@@ -138,8 +150,12 @@ def normalize_description_regex(description: str | None) -> list[str]:
     """Tier 2 deterministic regex cleaner extracting sorted generic ingredients."""
     raw = description or ""
     has_metformin = "metformin" in raw.lower()
+    ingredients: set[str] = set()
+    for brand_match in _BRAND_TOKEN_RE.findall(raw):
+        ingredients.update(_BRAND_TO_GENERICS[brand_match.lower()])
 
     cleaned = _BRAND_TAG_RE.sub(" ", raw)
+    cleaned = _BRAND_TOKEN_RE.sub(" ", cleaned)
     cleaned = _REG_PREFIX_RE.sub(" ", cleaned)
     cleaned = _ABUSE_DETERRENT_RE.sub(" ", cleaned)
     cleaned = _DURATION_PREFIX_RE.sub(" ", cleaned)
@@ -147,7 +163,6 @@ def normalize_description_regex(description: str | None) -> list[str]:
     cleaned = _DOSAGE_FORMS_RE.sub(" ", cleaned)
 
     parts = re.split(r"\s*/\s*", cleaned)
-    ingredients: set[str] = set()
     for part in parts:
         part = _LEADING_QTY_RE.sub("", part)
         frag = _clean_ingredient_fragment(part)
