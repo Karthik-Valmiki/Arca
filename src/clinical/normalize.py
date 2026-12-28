@@ -20,6 +20,7 @@ from clinical.config import (
     RULE_N3_SEMANTIC_DUPLICATE,
     RULE_U1_HBA1C_BAD_UNIT,
     RULE_U1_HBA1C_CONVERTED,
+    RULE_U1_HBA1C_OUT_OF_RANGE,
     RULE_U2_LIVER_BAD_UNIT,
     RULE_U2_UNIT_RELABELED,
     RULE_U3_GLOBULIN_BAD_UNIT,
@@ -479,18 +480,24 @@ def _normalize_observations(
             FROM {post_n2} o
             LEFT JOIN _s3_u5_modal_units m
                 ON TRIM(o."CODE") = m.code_trimmed
+        ),
+        prep2 AS (
+            SELECT
+                prep.*,
+                CASE
+                    WHEN _code_t = '4548-4' AND _is_num AND LOWER(COALESCE(_unit_t, '')) = 'mmol/mol'
+                        THEN 0.09148 * _num_val + 2.152
+                    WHEN _code_t = '10834-0' AND _is_num AND _unit_t = 'g/L' AND _num_val >= 10.0
+                        THEN _num_val / 10.0
+                    WHEN _is_num THEN _num_val
+                    ELSE NULL
+                END AS _canonical_val
+            FROM prep
         )
         SELECT
-            prep.* EXCLUDE (_code_t, _is_num, _num_val, _unit_t, _modal_unit),
+            prep2.* EXCLUDE (_code_t, _is_num, _num_val, _unit_t, _modal_unit, _canonical_val),
             _is_num AS is_numeric,
-            CASE
-                WHEN _code_t = '4548-4' AND _is_num AND LOWER(COALESCE(_unit_t, '')) = 'mmol/mol'
-                    THEN 0.09148 * _num_val + 2.152
-                WHEN _code_t = '10834-0' AND _is_num AND _unit_t = 'g/L' AND _num_val >= 10.0
-                    THEN _num_val / 10.0
-                WHEN _is_num THEN _num_val
-                ELSE NULL
-            END AS canonical_value,
+            _canonical_val AS canonical_value,
             CASE
                 WHEN NOT _is_num THEN NULL
                 WHEN _code_t = '4548-4' THEN '%'
@@ -515,6 +522,8 @@ def _normalize_observations(
             CASE
                 WHEN _code_t = '4548-4' AND (NOT _is_num OR (_unit_t IS NULL OR (_unit_t != '%' AND LOWER(_unit_t) != 'mmol/mol')))
                     THEN {quote_literal(RULE_U1_HBA1C_BAD_UNIT)}
+                WHEN _code_t = '4548-4' AND _is_num AND (_canonical_val <= 0 OR _canonical_val > 25.0)
+                    THEN {quote_literal(RULE_U1_HBA1C_OUT_OF_RANGE)}
                 WHEN NOT _is_num THEN NULL
                 WHEN _code_t IN ('6768-6', '1742-6', '1920-8') AND COALESCE(_unit_t, '') NOT IN ('U/L', '[iU]/L')
                     THEN {quote_literal(RULE_U2_LIVER_BAD_UNIT)}
@@ -535,8 +544,10 @@ def _normalize_observations(
             CASE
                 WHEN _code_t = '4548-4' AND NOT _is_num
                     THEN 'Non-numeric HbA1c observation quarantined'
-                WHEN _code_t = '4548-4'
+                WHEN _code_t = '4548-4' AND _is_num AND (_unit_t IS NULL OR (_unit_t != '%' AND LOWER(_unit_t) != 'mmol/mol'))
                     THEN 'Unexpected or blank unit for HbA1c 4548-4'
+                WHEN _code_t = '4548-4' AND _is_num AND (_canonical_val <= 0 OR _canonical_val > 25.0)
+                    THEN 'HbA1c value <= 0 or > 25 % after conversion'
                 WHEN _code_t IN ('6768-6', '1742-6', '1920-8')
                     THEN 'Unexpected or blank unit for liver enzyme'
                 WHEN _code_t = '10834-0'
@@ -549,7 +560,7 @@ def _normalize_observations(
                     THEN 'Non-modal unit for numeric observation'
                 ELSE NULL
             END AS _quarantine_reason
-        FROM prep
+        FROM prep2
         """
     )
 
@@ -560,7 +571,10 @@ def _normalize_observations(
         where_clause="_quarantine_rule IS NOT NULL",
         rule_code_expr="_quarantine_rule",
         action_expr=quote_literal(ACTION_QUARANTINE),
-        column_name_expr=quote_literal("UNITS"),
+        column_name_expr=(
+            f"CASE WHEN _quarantine_rule = {quote_literal(RULE_U1_HBA1C_OUT_OF_RANGE)} "
+            "THEN 'VALUE' ELSE 'UNITS' END"
+        ),
         reason_expr="_quarantine_reason",
     )
 

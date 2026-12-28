@@ -26,6 +26,7 @@ from clinical.config import (
     RULE_N_DRUG_UNKNOWN,
     RULE_U1_HBA1C_BAD_UNIT,
     RULE_U1_HBA1C_CONVERTED,
+    RULE_U1_HBA1C_OUT_OF_RANGE,
     RULE_U2_LIVER_BAD_UNIT,
     RULE_U2_UNIT_RELABELED,
     RULE_U3_GLOBULIN_BAD_UNIT,
@@ -38,6 +39,7 @@ from clinical.config import (
     RULE_V6_STOP,
     RULE_V7A_POST_DEATH_START,
     RULE_V7B_POST_DEATH_STOP,
+    RULE_V10_INVALID_OBS_TYPE,
 )
 from clinical.drugs import TIER1_RXNORM, TIER2_REGEX, TIER_UNKNOWN, normalize_drug_pair
 from clinical.pipeline import run_pipeline, run_staging_only as run_phase1
@@ -652,5 +654,69 @@ def test_drug_brand_name_mapping_before_mismatch(tmp_path: Path) -> None:
             "SELECT DISTINCT generic_name, generic_ingredients FROM medications"
         ).fetchall()
         assert rows == [("metformin + sitagliptin", ["metformin", "sitagliptin"])]
+    finally:
+        con.close()
+
+
+def test_hba1c_bounds_and_non_standard_obs_type_audited(tmp_path: Path) -> None:
+    """Task 5: Quarantine HbA1c <= 0 or > 25% after conversion; audit TYPE other than numeric/text."""
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+
+    observations = [
+        # Line 2: 0 % -> quarantined (<= 0)
+        _observation("P1", obs_date="2020-01-02T00:00:00Z", code="4548-4", value="0", units="%"),
+        # Line 3: -1.5 % -> quarantined (<= 0)
+        _observation("P1", obs_date="2020-01-03T00:00:00Z", code="4548-4", value="-1.5", units="%"),
+        # Line 4: 25.0 % -> valid boundary, kept
+        _observation("P1", obs_date="2020-01-04T00:00:00Z", code="4548-4", value="25.0", units="%"),
+        # Line 5: 25.1 % -> quarantined (> 25)
+        _observation("P1", obs_date="2020-01-05T00:00:00Z", code="4548-4", value="25.1", units="%"),
+        # Line 6: 300 mmol/mol -> ~29.6% after conversion -> quarantined (> 25)
+        _observation("P1", obs_date="2020-01-06T00:00:00Z", code="4548-4", value="300", units="mmol/mol"),
+        # Line 7: -30 mmol/mol -> ~-0.59% after conversion -> quarantined (<= 0)
+        _observation("P1", obs_date="2020-01-07T00:00:00Z", code="4548-4", value="-30", units="mmol/mol"),
+        # Line 8: 48 mmol/mol -> ~6.543% -> kept & converted
+        _observation("P1", obs_date="2020-01-08T00:00:00Z", code="4548-4", value="48", units="mmol/mol"),
+        # Line 9: TYPE='categorical' -> must be audited, NOT silently dropped
+        _observation("P1", obs_date="2020-01-09T00:00:00Z", code="8888-3", value="99", units="", obs_type="categorical"),
+        # Line 10: TYPE='' (blank) -> must be audited, NOT silently dropped
+        _observation("P1", obs_date="2020-01-10T00:00:00Z", code="8888-3", value="12", units="", obs_type=""),
+    ]
+    _write_all(
+        data_dir,
+        patients=[_patient("P1")],
+        conditions=[_condition("P1")],
+        medications=[_medication("P1")],
+        observations=observations,
+    )
+
+    summary = run_phase1(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
+    assert summary.all_accounting_ok
+
+    con = duckdb.connect(str(out_dir / "staging.duckdb"), read_only=True)
+    try:
+        kept = con.execute(
+            "SELECT source_row_num, canonical_value FROM norm_observations ORDER BY source_row_num"
+        ).fetchall()
+        assert [r[0] for r in kept] == [4, 8]
+        assert kept[0][1] == pytest.approx(25.0)
+        assert kept[1][1] == pytest.approx(0.09148 * 48 + 2.152)
+
+        obs_audit = {
+            (r[0], r[1], r[2])
+            for r in con.execute(
+                "SELECT source_row_num, rule_code, action FROM audit WHERE source_file = 'observations.csv'"
+            ).fetchall()
+        }
+        for row_num in (2, 3, 5, 6, 7):
+            assert (row_num, RULE_U1_HBA1C_OUT_OF_RANGE, ACTION_QUARANTINE) in obs_audit
+        # Out-of-range converted mmol/mol rows must not also emit NORMALIZED
+        assert (6, RULE_U1_HBA1C_CONVERTED, ACTION_NORMALIZED) not in obs_audit
+        assert (7, RULE_U1_HBA1C_CONVERTED, ACTION_NORMALIZED) not in obs_audit
+        assert (8, RULE_U1_HBA1C_CONVERTED, ACTION_NORMALIZED) in obs_audit
+        assert (9, RULE_V10_INVALID_OBS_TYPE, ACTION_QUARANTINE) in obs_audit
+        assert (10, RULE_V10_INVALID_OBS_TYPE, ACTION_QUARANTINE) in obs_audit
     finally:
         con.close()

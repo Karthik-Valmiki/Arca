@@ -28,6 +28,7 @@ from clinical.config import (
     RULE_V7B_POST_DEATH_STOP,
     RULE_V8_INVALID_NUMERIC_VALUE,
     RULE_V9_INVALID_CODE,
+    RULE_V10_INVALID_OBS_TYPE,
     DatasetSpec,
     quote_ident,
     quote_literal,
@@ -404,6 +405,7 @@ def validate_observations(
         ")"
     )
     code_invalid = f"NOT regexp_full_match(TRIM(r.\"CODE\"), {quote_literal(CODE_REGEX)})"
+    type_invalid = "LOWER(TRIM(COALESCE(r.\"TYPE\", ''))) NOT IN ('numeric', 'text')"
 
     con.execute(
         f"""
@@ -421,6 +423,7 @@ def validate_observations(
                     THEN {quote_literal(RULE_V5_DATE_OUT_OF_RANGE)}
                 WHEN {numeric_invalid} THEN {quote_literal(RULE_V8_INVALID_NUMERIC_VALUE)}
                 WHEN {code_invalid} THEN {quote_literal(RULE_V9_INVALID_CODE)}
+                WHEN {type_invalid} THEN {quote_literal(RULE_V10_INVALID_OBS_TYPE)}
                 ELSE NULL
             END AS _quarantine_rule,
             CASE
@@ -432,6 +435,7 @@ def validate_observations(
                     THEN 'DATE'
                 WHEN {numeric_invalid} THEN 'VALUE'
                 WHEN {code_invalid} THEN 'CODE'
+                WHEN {type_invalid} THEN 'TYPE'
                 ELSE NULL
             END AS _quarantine_col,
             CASE
@@ -443,6 +447,7 @@ def validate_observations(
                     THEN 'DATE before BIRTHDATE or after as-of date'
                 WHEN {numeric_invalid} THEN 'Blank, non-numeric, or non-finite VALUE for numeric observation'
                 WHEN {code_invalid} THEN 'Invalid CODE format'
+                WHEN {type_invalid} THEN 'Observation TYPE must be numeric or text'
                 ELSE NULL
             END AS _quarantine_reason
         FROM {OBSERVATIONS_SPEC.raw_table} r
