@@ -54,7 +54,7 @@ uv sync --frozen
 
 ### 3. Prepare a Dataset
 
-Download the sample/test dataset from [Google Drive](https://drive.google.com/drive/folders/1W4ROrzUpRJoXJy46Csp1H-W8TlySBWY7?usp=sharing) (or use your own directory) containing `patients.csv`, `conditions.csv`, `medications.csv`, and `observations.csv`, then point `clinical run` at it:
+Download the sample/test dataset from [Google Drive](https://drive.google.com/drive/folders/1RcuBN6vdCvqpzSTFDEoKEdfSU7zuRAmZ?usp=sharing) (or use your own directory) containing `patients.csv`, `conditions.csv`, `medications.csv`, and `observations.csv`, then point `clinical run` at it:
 
 <img width="1677" height="916" alt="Screenshot 2026-12-28 122046" src="https://github.com/user-attachments/assets/39bd98ff-d352-42d0-a82e-02d8c99aecf9" />
 
