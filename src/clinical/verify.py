@@ -59,6 +59,7 @@ _EXPECTED_CLEAN_SCHEMAS: dict[str, tuple[str, ...]] = {
         "address_token",
         "birth_date",
         "death_date",
+        "age_at_as_of",
     ),
     "conditions": (
         "patient_token",

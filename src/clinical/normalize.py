@@ -354,6 +354,8 @@ def _normalize_medications(
         reason_expr=(
             "CASE WHEN _drug_audit_rule = 'N_DRUG_UNKNOWN' "
             "THEN 'Drug description yielded empty generic ingredients' "
+            "WHEN _drug_audit_rule = 'N_DRUG_CODE_DESC_MISMATCH' "
+            "THEN 'Medication CODE disagrees with DESCRIPTION; normalized from DESCRIPTION' "
             "ELSE 'Drug normalized via Tier 2 regex fallback' END"
         ),
     )

@@ -40,6 +40,20 @@ class LabFilter(StrictBaseModel):
         default=False,
         description="When true, only include lab results recorded strictly after the patient's first prescription of the selected medication.",
     )
+    drug_anchor: Literal["none", "first", "any"] = Field(
+        default="none",
+        description="Optional medication timing anchor: none, strictly after first matching prescription, or strictly after any matching prescription.",
+    )
+    max_days_after_drug: int | None = Field(
+        default=None,
+        ge=1,
+        le=3650,
+        description="Optional maximum number of days after the selected medication date (1 to 3650).",
+    )
+    alive_at_obs: bool = Field(
+        default=False,
+        description="When true, require the patient to have no recorded death before the lab observation date.",
+    )
 
     @field_validator("code")
     @classmethod
@@ -66,6 +80,26 @@ class LabFilter(StrictBaseModel):
             raise ValueError("Lab unit must be 1-32 characters when provided.")
         return cleaned
 
+    @model_validator(mode="after")
+    def _validate_lab_timing(self) -> LabFilter:
+        if self.after_first_drug and self.drug_anchor == "none":
+            self.drug_anchor = "first"
+        if self.max_days_after_drug is not None and self.drug_anchor == "none":
+            raise ValueError(
+                "drug_anchor must be 'first' or 'any' when max_days_after_drug is set."
+            )
+        return self
+
+
+def _dedupe_preserve_order(items: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
 
 class CohortQueryRequest(StrictBaseModel):
     """Criteria for counting matching patients in a clinical cohort."""
@@ -74,19 +108,69 @@ class CohortQueryRequest(StrictBaseModel):
         default=None,
         description="Standard diagnosis code (for example, 44054006 for diabetes).",
     )
+    diagnosis_codes: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=20,
+        description="Optional list of 1 to 20 diagnosis codes.",
+    )
+    diagnosis_match: Literal["any", "all"] = Field(
+        default="any",
+        description="Whether patients must match any listed diagnosis or all listed diagnoses.",
+    )
+    exclude_diagnosis_codes: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=20,
+        description="Optional list of 1 to 20 diagnosis codes to exclude.",
+    )
     drug_ingredient: str | None = Field(
         default=None,
         description="Generic medication ingredient name (for example, metformin).",
+    )
+    drug_ingredients: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=10,
+        description="Optional list of 1 to 10 generic medication ingredients.",
+    )
+    drug_match: Literal["any", "all"] = Field(
+        default="any",
+        description="Whether patients must match any listed medication or all listed medications.",
+    )
+    drug_after_first_diagnosis: bool = Field(
+        default=False,
+        description="When true, require the qualifying medication start date to be strictly after the first matching diagnosis date.",
     )
     lab: LabFilter | None = Field(
         default=None,
         description="Optional lab measurement filter.",
     )
+    labs: list[LabFilter] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=10,
+        description="Optional list of 1 to 10 lab measurement filters.",
+    )
     min_age: int | None = Field(
         default=None,
         ge=0,
         le=130,
-        description="Optional minimum patient age (0 to 130) at the relevant clinical event.",
+        description="Optional minimum patient age (0 to 130).",
+    )
+    max_age: int | None = Field(
+        default=None,
+        ge=0,
+        le=130,
+        description="Optional maximum patient age (0 to 130).",
+    )
+    age_basis: Literal["event", "as_of"] = Field(
+        default="event",
+        description="Whether age bounds apply at the first relevant event or at the dataset reference date.",
+    )
+    vital_status: Literal["any", "alive", "deceased"] = Field(
+        default="any",
+        description="Optional vital status filter: any, alive, or deceased.",
     )
 
     @field_validator("diagnosis_code")
@@ -99,6 +183,19 @@ class CohortQueryRequest(StrictBaseModel):
             raise ValueError("Invalid diagnosis code format.")
         return cleaned
 
+    @field_validator("diagnosis_codes", "exclude_diagnosis_codes")
+    @classmethod
+    def _validate_code_list(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        cleaned_list: list[str] = []
+        for item in v:
+            cleaned = item.strip()
+            if not _CODE_RE.fullmatch(cleaned):
+                raise ValueError("Invalid diagnosis code format.")
+            cleaned_list.append(cleaned)
+        return _dedupe_preserve_order(cleaned_list)
+
     @field_validator("drug_ingredient")
     @classmethod
     def _validate_drug_ingredient(cls, v: str | None) -> str | None:
@@ -109,26 +206,79 @@ class CohortQueryRequest(StrictBaseModel):
             raise ValueError("Invalid drug ingredient format.")
         return cleaned
 
+    @field_validator("drug_ingredients")
+    @classmethod
+    def _validate_drug_list(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        cleaned_list: list[str] = []
+        for item in v:
+            cleaned = item.strip().lower()
+            if not _INGREDIENT_RE.fullmatch(cleaned):
+                raise ValueError("Invalid drug ingredient format.")
+            cleaned_list.append(cleaned)
+        return _dedupe_preserve_order(cleaned_list)
+
+    def resolved_diagnosis_codes(self) -> list[str]:
+        """Return deduplicated diagnosis codes combining singular and plural fields."""
+        items: list[str] = []
+        if self.diagnosis_code is not None:
+            items.append(self.diagnosis_code)
+        if self.diagnosis_codes is not None:
+            items.extend(self.diagnosis_codes)
+        return _dedupe_preserve_order(items)
+
+    def resolved_drug_ingredients(self) -> list[str]:
+        """Return deduplicated drug ingredients combining singular and plural fields."""
+        items: list[str] = []
+        if self.drug_ingredient is not None:
+            items.append(self.drug_ingredient)
+        if self.drug_ingredients is not None:
+            items.extend(self.drug_ingredients)
+        return _dedupe_preserve_order(items)
+
+    def resolved_labs(self) -> list[LabFilter]:
+        """Return all lab filters combining singular and plural fields."""
+        items: list[LabFilter] = []
+        if self.lab is not None:
+            items.append(self.lab)
+        if self.labs is not None:
+            items.extend(self.labs)
+        return items
+
     @model_validator(mode="after")
     def _validate_combinations_and_allowlist(self) -> CohortQueryRequest:
-        if self.diagnosis_code is None and self.drug_ingredient is None and self.lab is None:
+        diag_codes = self.resolved_diagnosis_codes()
+        drugs = self.resolved_drug_ingredients()
+        lab_list = self.resolved_labs()
+
+        if not diag_codes and not drugs and not lab_list:
             raise ValueError(
-                "At least one of diagnosis_code, drug_ingredient, or lab must be provided."
+                "At least one diagnosis, medication, or lab criterion must be provided."
             )
-        if self.lab is not None and self.lab.after_first_drug and self.drug_ingredient is None:
+        if self.max_age is not None and self.min_age is not None and self.max_age < self.min_age:
+            raise ValueError("max_age must be greater than or equal to min_age.")
+        if self.drug_after_first_diagnosis and (not diag_codes or not drugs):
             raise ValueError(
-                "drug_ingredient must be provided when lab.after_first_drug is true."
+                "Both a diagnosis and a medication must be provided when drug_after_first_diagnosis is true."
             )
+        for lab_item in lab_list:
+            if lab_item.drug_anchor != "none" and not drugs:
+                raise ValueError(
+                    "A medication must be provided when a lab medication timing anchor is enabled."
+                )
 
         if clinical_config.STRICT_VALUE_ALLOWLIST:
             allowlist = clinical_config.QUERY_ALLOWLIST
             if self.min_age is not None and self.min_age not in allowlist["min_ages"]:  # type: ignore[operator]
                 raise ValueError("min_age is not in configured allowlist.")
-            if self.lab is not None:
-                if self.lab.operator not in allowlist["operators"]:  # type: ignore[operator]
+            if self.max_age is not None and self.max_age not in allowlist["min_ages"]:  # type: ignore[operator]
+                raise ValueError("max_age is not in configured allowlist.")
+            lab_thresholds: dict[str, tuple[float, ...]] = allowlist["lab_thresholds"]  # type: ignore[assignment]
+            for lab_item in lab_list:
+                if lab_item.operator not in allowlist["operators"]:  # type: ignore[operator]
                     raise ValueError("lab.operator is not in configured allowlist.")
-                lab_thresholds: dict[str, tuple[float, ...]] = allowlist["lab_thresholds"]  # type: ignore[assignment]
-                if self.lab.code in lab_thresholds and self.lab.value not in lab_thresholds[self.lab.code]:
+                if lab_item.code in lab_thresholds and lab_item.value not in lab_thresholds[lab_item.code]:
                     raise ValueError("lab.value is not in configured allowlist for this lab code.")
         return self
 

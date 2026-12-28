@@ -9,6 +9,7 @@ from functools import lru_cache
 from importlib import resources
 
 from clinical.config import (
+    RULE_N_DRUG_CODE_DESC_MISMATCH,
     RULE_N_DRUG_REGEX_FALLBACK,
     RULE_N_DRUG_UNKNOWN,
 )
@@ -172,6 +173,25 @@ def normalize_drug_pair(
         entry = table[code_trimmed]
         ingredients = list(entry["generic_ingredients"])  # type: ignore[arg-type]
         generic_name = str(entry["generic_name"])
+        desc_text = (description or "").strip()
+        if desc_text:
+            desc_lower = desc_text.lower()
+            desc_ingredients = normalize_description_regex(desc_text)
+            tier1_terms = {ing.lower() for ing in ingredients if ing}
+            tier1_primary = {ing.lower().split()[0] for ing in ingredients if ing.split()}
+            has_overlap = (
+                any(term in desc_lower for term in tier1_terms | tier1_primary)
+                or bool(set(desc_ingredients) & tier1_terms)
+            )
+            if desc_ingredients and not has_overlap:
+                return DrugNormResult(
+                    code_trimmed=code_trimmed,
+                    description=description,
+                    generic_name=" + ".join(desc_ingredients),
+                    generic_ingredients=desc_ingredients,
+                    drug_norm_tier=TIER2_REGEX,
+                    audit_rule_code=RULE_N_DRUG_CODE_DESC_MISMATCH,
+                )
         if description and "metformin" in description.lower() and "metformin" not in ingredients:
             ingredients = sorted({*ingredients, "metformin"})
             generic_name = " + ".join(ingredients)

@@ -32,6 +32,7 @@ _RULE_DESCRIPTIONS: dict[str, str] = {
     "N2_EXACT_DUPLICATE": "Exact duplicate row across all raw CSV columns removed (lowest line kept).",
     "N3_SEMANTIC_DUPLICATE": "Semantic duplicate event flagged and kept post-N2.",
     "N_DRUG_REGEX_FALLBACK": "Unseen RxNorm code normalized via Tier 2 regex cleaner.",
+    "N_DRUG_CODE_DESC_MISMATCH": "RxNorm code disagreed with DESCRIPTION; normalized from DESCRIPTION via Tier 2 regex.",
     "N_DRUG_UNKNOWN": "Tier 2 regex cleaner yielded empty ingredients; set to unknown.",
     "U1_HBA1C_CONVERTED": "Converted HbA1c (4548-4) from mmol/mol to % via NGSP formula.",
     "U1_HBA1C_BAD_UNIT": "HbA1c (4548-4) row non-numeric or missing valid unit (% or mmol/mol).",

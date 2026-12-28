@@ -221,6 +221,10 @@ def build_clean_staging_db(
     # 1. clean_out.patients
     p_birth = _shift_date_sql("p.birth_date", "ps.shift_days", shift_dates)
     p_death = _shift_date_sql("p.death_date", "ps.shift_days", shift_dates)
+    p_age_as_of = _age_at_event_sql(
+        "p.birth_date",
+        f"CAST({quote_literal(as_of_date.isoformat())} AS DATE)",
+    )
     p_name_join = (
         "NULLIF(concat_ws(' ', "
         'NULLIF(TRIM(p."PREFIX"), \'\'), '
@@ -239,7 +243,8 @@ def build_clean_staging_db(
             nt.token AS name_token,
             addr_t.token AS address_token,
             {p_birth} AS birth_date,
-            {p_death} AS death_date
+            {p_death} AS death_date,
+            {p_age_as_of} AS age_at_as_of
         FROM {PATIENTS_SPEC.norm_table} p
         JOIN _s4_tok_patient pt ON TRIM(p."Id") = pt.raw_val
         LEFT JOIN _s4_tok_ssn st ON NULLIF(TRIM(p."SSN"), '') = st.raw_val
