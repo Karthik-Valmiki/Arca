@@ -86,6 +86,8 @@ curl http://127.0.0.1:8000/query/research-question
 ```
 
 Open `http://127.0.0.1:8000/` for the Researcher UI or `http://127.0.0.1:8000/docs` for OpenAPI docs.
+<img width="1620" height="954" alt="image" src="https://github.com/user-attachments/assets/46e674a5-7aac-4cef-b537-de4553974533" />
+
 
 ---
 
