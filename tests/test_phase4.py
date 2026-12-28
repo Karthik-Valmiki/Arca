@@ -654,8 +654,8 @@ def test_f1_description_and_catalog_suppression(tmp_path: Path) -> None:
         assert "88888-8" not in lab_codes
 
 
-def test_f2_report_scan_ignores_template_and_catches_folder_surname(tmp_path: Path) -> None:
-    """F2: LAST='Rule' succeeds, while a patient surname used as input folder name is caught."""
+def test_f2_report_scan_ignores_template_and_catches_folder_pii(tmp_path: Path) -> None:
+    """F2: Single LAST='Rule'/'Zephyr' does not hard-fail, while FIRST+LAST in input folder name is caught."""
     # 1. LAST='Rule' succeeds without colliding with 'Rule Code' heading
     data_dir = tmp_path / "clean_input"
     out_dir = tmp_path / "out_ok"
@@ -671,13 +671,30 @@ def test_f2_report_scan_ignores_template_and_catches_folder_surname(tmp_path: Pa
     summary = run_pipeline(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
     assert summary.pii_scan.report_hits == 0
 
-    # 2. Patient surname used as input folder name is still caught
+    # 2. Single patient surname used as input folder name does not hard-fail
     surname_dir = tmp_path / "Zephyr"
-    out_bad = tmp_path / "out_bad"
+    out_single = tmp_path / "out_single"
     surname_dir.mkdir()
-    patients_bad = [_patient("P001", birthdate="1980-01-01") | {"LAST": "Zephyr"}]
+    patients_single = [_patient("P001", birthdate="1980-01-01") | {"LAST": "Zephyr"}]
     _write_all(
         surname_dir,
+        patients_single,
+        [_condition("P001")],
+        [_medication("P001")],
+        [_observation("P001")],
+    )
+    summary_single = run_pipeline(data_dir=surname_dir, out_dir=out_single, as_of_date=AS_OF)
+    assert summary_single.pii_scan.report_hits == 0
+
+    # 3. Full FIRST+LAST used as input folder name is caught by Report PII scan
+    fullname_dir = tmp_path / "Alice Zephyr"
+    out_bad = tmp_path / "out_bad"
+    fullname_dir.mkdir()
+    patients_bad = [
+        _patient("P001", birthdate="1980-01-01") | {"FIRST": "Alice", "LAST": "Zephyr"}
+    ]
+    _write_all(
+        fullname_dir,
         patients_bad,
         [_condition("P001")],
         [_medication("P001")],
@@ -686,7 +703,7 @@ def test_f2_report_scan_ignores_template_and_catches_folder_surname(tmp_path: Pa
     from clinical.verify import VerificationError
 
     with pytest.raises(VerificationError, match="Report PII scan"):
-        run_pipeline(data_dir=surname_dir, out_dir=out_bad, as_of_date=AS_OF)
+        run_pipeline(data_dir=fullname_dir, out_dir=out_bad, as_of_date=AS_OF)
 
 
 def test_f3_under_10_masked_in_report_and_cli(tmp_path: Path) -> None:
@@ -1150,6 +1167,103 @@ def test_q3_alive_at_obs_invariant_under_date_shifting(tmp_path: Path) -> None:
         assert rs.status_code == 200
         assert ru.status_code == 200
         assert rs.json() == ru.json() == {"suppressed": False, "patient_count": 11, "reason": None}
+
+
+def test_pii_checks_do_not_false_positive_and_catch_substrings(tmp_path: Path) -> None:
+    """Task 2: No false positives on ID='2026', LAST='Text'/'Metformin', CITY='Diabetes', MAIDEN='Numeric';
+    catch FIRST+LAST and ADDRESS substrings in data-derived text columns; skip fixed system columns."""
+    from clinical.verify import (
+        VerificationError,
+        _populate_raw_pii_temp_table,
+        run_binary_byte_scan,
+        run_sql_pii_scan,
+    )
+
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+
+    patients = []
+    conditions = []
+    medications = []
+    observations = []
+
+    specs = [
+        ("2026", "Alice", "Text", "Diabetes", "Numeric"),
+        ("2027", "Bob", "Metformin", "Diabetes", "Numeric"),
+    ] + [(f"P{i:03d}", f"First{i}", f"Last{i}", "Boston", f"Maiden{i}") for i in range(3, 13)]
+
+    for pid, first, last, city, maiden in specs:
+        p = _patient(pid, birthdate="1980-01-01")
+        p.update(
+            {
+                "FIRST": first,
+                "LAST": last,
+                "CITY": city,
+                "MAIDEN": maiden,
+                "SSN": f"999-{pid[-4:].zfill(4)}",
+                "ADDRESS": f"{pid} Maple Lane",
+            }
+        )
+        patients.append(p)
+        conditions.append(_condition(pid, start="2020-01-01"))
+        medications.append(_medication(pid, start="2020-01-01T08:00:00Z"))
+        observations.append(_observation(pid, obs_date="2020-02-01T09:00:00Z", value="6.5", obs_type="numeric"))
+        observations.append(
+            _observation(pid, obs_date="2020-02-02T09:00:00Z", code="9999-9", value="normal", units="", obs_type="text")
+        )
+
+    _write_all(data_dir, patients, conditions, medications, observations)
+    summary = run_pipeline(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
+    assert summary.all_accounting_ok
+    assert summary.pii_scan.sql_hits == 0
+    assert summary.pii_scan.report_hits == 0
+    assert summary.pii_scan.binary_sample_hits == 0
+
+    # Purely numeric byte needle must never match in binary scan; non-numeric must match.
+    assert run_binary_byte_scan(out_dir / "clean.duckdb", [("Id", b"2026")]) == 0
+    with pytest.raises(VerificationError, match="Binary byte scan"):
+        run_binary_byte_scan(out_dir / "clean.duckdb", [("Id", b"Diabetes")])
+
+    # Substring check on data-derived text columns catches FIRST+LAST and ADDRESS,
+    # while fixed system columns (type, drug_norm_tier, audit, run_metadata) are never scanned.
+    con = duckdb.connect(":memory:")
+    try:
+        con.execute("CREATE SCHEMA clean_out")
+        con.execute("CREATE TABLE raw_patients (\"Id\" VARCHAR, \"SSN\" VARCHAR, \"DRIVERS\" VARCHAR, \"PASSPORT\" VARCHAR, \"PREFIX\" VARCHAR, \"FIRST\" VARCHAR, \"LAST\" VARCHAR, \"SUFFIX\" VARCHAR, \"MAIDEN\" VARCHAR, \"ADDRESS\" VARCHAR, \"BIRTHPLACE\" VARCHAR, \"ZIP\" VARCHAR, \"CITY\" VARCHAR)")
+        con.execute("CREATE TABLE raw_conditions (\"ENCOUNTER\" VARCHAR)")
+        con.execute("CREATE TABLE raw_medications (\"ENCOUNTER\" VARCHAR, \"PAYER\" VARCHAR)")
+        con.execute("CREATE TABLE raw_observations (\"ENCOUNTER\" VARCHAR)")
+        con.execute("INSERT INTO raw_patients VALUES ('P_SUB_1', '999-11-2222', '', '', '', 'Alice', 'Text', '', 'Numeric', '742 Evergreen Terrace', '', '', 'Diabetes')")
+
+        con.execute("CREATE TABLE clean_out.patients (patient_token VARCHAR, ssn_token VARCHAR, drivers_token VARCHAR, passport_token VARCHAR, name_token VARCHAR, address_token VARCHAR)")
+        con.execute("CREATE TABLE clean_out.conditions (patient_token VARCHAR, encounter_token VARCHAR, code VARCHAR, description VARCHAR)")
+        con.execute("CREATE TABLE clean_out.medications (patient_token VARCHAR, encounter_token VARCHAR, payer_token VARCHAR, code VARCHAR, generic_name VARCHAR, generic_ingredients VARCHAR[], drug_norm_tier VARCHAR)")
+        con.execute("CREATE TABLE clean_out.observations (patient_token VARCHAR, encounter_token VARCHAR, code VARCHAR, description VARCHAR, type VARCHAR, canonical_unit VARCHAR, unit_norm_rule VARCHAR)")
+        con.execute("CREATE TABLE clean_out.audit (reason VARCHAR)")
+        con.execute("CREATE TABLE clean_out.run_metadata (key VARCHAR, value VARCHAR)")
+
+        # Fixed system columns containing PII-like values must NOT trigger hits.
+        con.execute("INSERT INTO clean_out.observations VALUES ('tok1', 'enc1', '4548-4', 'HbA1c', 'Alice Text', '%', '742 Evergreen Terrace')")
+        con.execute("INSERT INTO clean_out.medications VALUES ('tok1', 'enc1', 'pay1', '860975', 'metformin', ['metformin'], 'Alice Text')")
+        con.execute("INSERT INTO clean_out.audit VALUES ('Patient Alice Text at 742 Evergreen Terrace')")
+        con.execute("INSERT INTO clean_out.run_metadata VALUES ('note', 'Alice Text 742 Evergreen Terrace')")
+
+        _populate_raw_pii_temp_table(con)
+        assert run_sql_pii_scan(con) == 0
+
+        # Substring leak in conditions.description (data-derived text) MUST be caught.
+        con.execute("INSERT INTO clean_out.conditions VALUES ('tok1', 'enc1', '44054006', 'History for Alice Text noted')")
+        with pytest.raises(VerificationError, match="SQL PII scan"):
+            run_sql_pii_scan(con)
+
+        # Substring ADDRESS leak in observations.description MUST be caught.
+        con.execute("DELETE FROM clean_out.conditions")
+        con.execute("INSERT INTO clean_out.observations VALUES ('tok1', 'enc1', '4548-4', 'Seen near 742 Evergreen Terrace today', 'numeric', '%', NULL)")
+        with pytest.raises(VerificationError, match="SQL PII scan"):
+            run_sql_pii_scan(con)
+    finally:
+        con.close()
 
 
 

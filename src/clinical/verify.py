@@ -197,6 +197,11 @@ def compute_clean_cohort_funnel(con: duckdb.DuckDBPyConnection) -> CohortFunnel:
     )
 
 
+def _is_purely_numeric(value: str) -> bool:
+    """Return True when value is purely numeric (e.g. '2026' or '123456')."""
+    return re.fullmatch(r"[+-]?\d+(?:\.\d+)?", value.strip()) is not None
+
+
 def _populate_raw_pii_temp_table(con: duckdb.DuckDBPyConnection) -> None:
     """Collect raw PII values from raw_* tables (including quarantined rows) into _s5_raw_pii."""
     con.execute(
@@ -210,12 +215,21 @@ def _populate_raw_pii_temp_table(con: duckdb.DuckDBPyConnection) -> None:
         """
     )
 
+    first_last_expr = (
+        "CASE WHEN NULLIF(TRIM(\"FIRST\"), '') IS NOT NULL "
+        "AND NULLIF(TRIM(\"LAST\"), '') IS NOT NULL "
+        "THEN concat_ws(' ', TRIM(\"FIRST\"), TRIM(\"LAST\")) "
+        "ELSE NULL END"
+    )
     name_expr = (
-        "NULLIF(concat_ws(' ', "
+        "CASE WHEN NULLIF(TRIM(\"FIRST\"), '') IS NOT NULL "
+        "AND NULLIF(TRIM(\"LAST\"), '') IS NOT NULL "
+        "THEN concat_ws(' ', "
         'NULLIF(TRIM("PREFIX"), \'\'), '
-        'NULLIF(TRIM("FIRST"), \'\'), '
-        'NULLIF(TRIM("LAST"), \'\'), '
-        'NULLIF(TRIM("SUFFIX"), \'\')), \'\')'
+        'TRIM("FIRST"), '
+        'TRIM("LAST"), '
+        'NULLIF(TRIM("SUFFIX"), \'\')) '
+        "ELSE NULL END"
     )
 
     con.execute(
@@ -258,29 +272,14 @@ def _populate_raw_pii_temp_table(con: duckdb.DuckDBPyConnection) -> None:
             SELECT 'PAYER', TRIM("PAYER"), 'exact', FALSE
             FROM {MEDICATIONS_SPEC.raw_table} WHERE "PAYER" IS NOT NULL AND LENGTH(TRIM("PAYER")) >= 4
             UNION ALL
-            SELECT 'FIRST', TRIM("FIRST"), 'lower', FALSE
-            FROM {PATIENTS_SPEC.raw_table} WHERE "FIRST" IS NOT NULL AND LENGTH(TRIM("FIRST")) >= 4
+            SELECT 'FIRST_LAST', {first_last_expr}, 'substring', FALSE
+            FROM {PATIENTS_SPEC.raw_table} WHERE {first_last_expr} IS NOT NULL AND LENGTH({first_last_expr}) >= 4
             UNION ALL
-            SELECT 'LAST', TRIM("LAST"), 'lower', FALSE
-            FROM {PATIENTS_SPEC.raw_table} WHERE "LAST" IS NOT NULL AND LENGTH(TRIM("LAST")) >= 4
-            UNION ALL
-            SELECT 'MAIDEN', TRIM("MAIDEN"), 'lower', FALSE
-            FROM {PATIENTS_SPEC.raw_table} WHERE "MAIDEN" IS NOT NULL AND LENGTH(TRIM("MAIDEN")) >= 4
-            UNION ALL
-            SELECT 'COMBINED_NAME', {name_expr}, 'lower', FALSE
+            SELECT 'COMBINED_NAME', {name_expr}, 'substring', FALSE
             FROM {PATIENTS_SPEC.raw_table} WHERE {name_expr} IS NOT NULL AND LENGTH({name_expr}) >= 4
             UNION ALL
-            SELECT 'ADDRESS', TRIM("ADDRESS"), 'lower', FALSE
+            SELECT 'ADDRESS', TRIM("ADDRESS"), 'substring', FALSE
             FROM {PATIENTS_SPEC.raw_table} WHERE "ADDRESS" IS NOT NULL AND LENGTH(TRIM("ADDRESS")) >= 4
-            UNION ALL
-            SELECT 'BIRTHPLACE', TRIM("BIRTHPLACE"), 'lower', FALSE
-            FROM {PATIENTS_SPEC.raw_table} WHERE "BIRTHPLACE" IS NOT NULL AND LENGTH(TRIM("BIRTHPLACE")) >= 4
-            UNION ALL
-            SELECT 'ZIP', TRIM("ZIP"), 'lower', FALSE
-            FROM {PATIENTS_SPEC.raw_table} WHERE "ZIP" IS NOT NULL AND LENGTH(TRIM("ZIP")) >= 4
-            UNION ALL
-            SELECT 'CITY', TRIM("CITY"), 'lower', FALSE
-            FROM {PATIENTS_SPEC.raw_table} WHERE "CITY" IS NOT NULL AND LENGTH(TRIM("CITY")) >= 4
         )
         SELECT DISTINCT category, val, match_mode, token_only
         FROM raw_entries
@@ -305,60 +304,92 @@ def verify_clean_schema(con: duckdb.DuckDBPyConnection) -> bool:
     return True
 
 
+_DATA_DERIVED_EXACT_COLS: dict[str, tuple[str, ...]] = {
+    "patients": (
+        "patient_token",
+        "ssn_token",
+        "drivers_token",
+        "passport_token",
+        "name_token",
+        "address_token",
+    ),
+    "conditions": ("patient_token", "encounter_token", "code", "description"),
+    "medications": ("patient_token", "encounter_token", "payer_token", "code", "generic_name"),
+    "observations": (
+        "patient_token",
+        "encounter_token",
+        "code",
+        "description",
+        "canonical_unit",
+        "value_text",
+    ),
+}
+
+_DATA_DERIVED_SUBSTRING_COLS: dict[str, tuple[str, ...]] = {
+    "conditions": ("description",),
+    "medications": ("generic_name",),
+    "observations": ("description", "canonical_unit", "value_text"),
+}
+
+
 def run_sql_pii_scan(con: duckdb.DuckDBPyConnection) -> int:
-    """Scan all VARCHAR columns and generic_ingredients in clean_out against _s5_raw_pii."""
+    """Scan data-derived columns in clean_out against _s5_raw_pii (skipping fixed system tables/columns)."""
     total_hits = 0
     hit_details: list[tuple[str, str, str, int]] = []
 
-    con.execute("CREATE TEMP TABLE _s5_pii_exact AS SELECT DISTINCT category, val, token_only FROM _s5_raw_pii WHERE match_mode = 'exact'")
-    con.execute("CREATE TEMP TABLE _s5_pii_lower AS SELECT DISTINCT category, LOWER(val) AS val_lower, token_only FROM _s5_raw_pii WHERE match_mode = 'lower'")
-
-    tables_to_scan = (
-        "patients",
-        "conditions",
-        "medications",
-        "observations",
-        "audit",
-        "run_metadata",
+    con.execute(
+        "CREATE TEMP TABLE _s5_pii_exact AS "
+        "SELECT DISTINCT category, val, token_only FROM _s5_raw_pii WHERE match_mode = 'exact'"
+    )
+    con.execute(
+        "CREATE TEMP TABLE _s5_pii_sub AS "
+        "SELECT DISTINCT category, LOWER(val) AS val_lower FROM _s5_raw_pii WHERE match_mode = 'substring'"
     )
 
-    for table_name in tables_to_scan:
+    for table_name, exact_cols in _DATA_DERIVED_EXACT_COLS.items():
         desc = con.execute(f"DESCRIBE clean_out.{table_name}").fetchall()
-        for col_name, col_type, *_ in desc:
-            if col_type == "VARCHAR":
-                q_col = quote_ident(col_name)
-                token_filter = "" if col_name.endswith("_token") else "AND NOT p.token_only"
-                exact_rows = con.execute(
-                    f"""
-                    SELECT p.category, COUNT(*)
-                    FROM clean_out.{table_name} t
-                    JOIN _s5_pii_exact p
-                      ON TRIM(t.{q_col}) = p.val
-                    WHERE t.{q_col} IS NOT NULL {token_filter}
-                    GROUP BY p.category
-                    """
-                ).fetchall()
-                for cat, cnt in exact_rows:
-                    if cnt > 0:
-                        hit_details.append((table_name, col_name, cat, int(cnt)))
-                        total_hits += int(cnt)
+        actual_cols = {row[0] for row in desc}
 
-                lower_rows = con.execute(
-                    f"""
-                    SELECT p.category, COUNT(*)
-                    FROM clean_out.{table_name} t
-                    JOIN _s5_pii_lower p
-                      ON LOWER(TRIM(t.{q_col})) = p.val_lower
-                    WHERE t.{q_col} IS NOT NULL {token_filter}
-                    GROUP BY p.category
-                    """
-                ).fetchall()
-                for cat, cnt in lower_rows:
-                    if cnt > 0:
-                        hit_details.append((table_name, col_name, cat, int(cnt)))
-                        total_hits += int(cnt)
+        for col_name in exact_cols:
+            if col_name not in actual_cols:
+                continue
+            q_col = quote_ident(col_name)
+            token_filter = "" if col_name.endswith("_token") else "AND NOT p.token_only"
+            exact_rows = con.execute(
+                f"""
+                SELECT p.category, COUNT(*)
+                FROM clean_out.{table_name} t
+                JOIN _s5_pii_exact p
+                  ON TRIM(t.{q_col}) = p.val
+                WHERE t.{q_col} IS NOT NULL {token_filter}
+                GROUP BY p.category
+                """
+            ).fetchall()
+            for cat, cnt in exact_rows:
+                if cnt > 0:
+                    hit_details.append((table_name, col_name, cat, int(cnt)))
+                    total_hits += int(cnt)
 
-    # Also scan unnested generic_ingredients on medications.
+        for col_name in _DATA_DERIVED_SUBSTRING_COLS.get(table_name, ()):
+            if col_name not in actual_cols:
+                continue
+            q_col = quote_ident(col_name)
+            sub_rows = con.execute(
+                f"""
+                SELECT p.category, COUNT(*)
+                FROM clean_out.{table_name} t
+                JOIN _s5_pii_sub p
+                  ON CONTAINS(LOWER(t.{q_col}), p.val_lower)
+                WHERE t.{q_col} IS NOT NULL
+                GROUP BY p.category
+                """
+            ).fetchall()
+            for cat, cnt in sub_rows:
+                if cnt > 0:
+                    hit_details.append((table_name, col_name, cat, int(cnt)))
+                    total_hits += int(cnt)
+
+    # Also scan unnested generic_ingredients (data-derived text) on medications.
     ing_exact = con.execute(
         """
         SELECT p.category, COUNT(*)
@@ -377,26 +408,25 @@ def run_sql_pii_scan(con: duckdb.DuckDBPyConnection) -> int:
             hit_details.append(("medications", "generic_ingredients", cat, int(cnt)))
             total_hits += int(cnt)
 
-    ing_lower = con.execute(
+    ing_sub = con.execute(
         """
         SELECT p.category, COUNT(*)
         FROM (
             SELECT UNNEST(generic_ingredients) AS ing
             FROM clean_out.medications
         ) t
-        JOIN _s5_pii_lower p
-          ON LOWER(TRIM(t.ing)) = p.val_lower
-        WHERE NOT p.token_only
+        JOIN _s5_pii_sub p
+          ON CONTAINS(LOWER(t.ing), p.val_lower)
         GROUP BY p.category
         """
     ).fetchall()
-    for cat, cnt in ing_lower:
+    for cat, cnt in ing_sub:
         if cnt > 0:
             hit_details.append(("medications", "generic_ingredients", cat, int(cnt)))
             total_hits += int(cnt)
 
     con.execute("DROP TABLE IF EXISTS _s5_pii_exact")
-    con.execute("DROP TABLE IF EXISTS _s5_pii_lower")
+    con.execute("DROP TABLE IF EXISTS _s5_pii_sub")
 
     if total_hits > 0:
         raise VerificationError(
@@ -409,20 +439,9 @@ def run_report_pii_scan(
     con: duckdb.DuckDBPyConnection,
     report_tmp_path: Path,
 ) -> int:
-    """Scan full report for high-signal PII and data-derived fields for names/birthplace."""
+    """Scan run_report for non-numeric identifiers, full names, and addresses."""
     report_text = report_tmp_path.read_text(encoding="utf-8")
     report_lower = report_text.lower()
-    data_strings = re.findall(
-        r"^- \*\*Input Folder\*\*: `([^`]+)`$",
-        report_text,
-        flags=re.MULTILINE,
-    )
-    data_text = "\n".join(data_strings)
-    data_lower = data_text.lower()
-
-    full_report_cats = frozenset(
-        {"Id", "SSN", "DRIVERS", "PASSPORT", "COMBINED_NAME", "ADDRESS", "ZIP"}
-    )
 
     pii_rows = con.execute(
         """
@@ -430,8 +449,7 @@ def run_report_pii_scan(
         FROM _s5_raw_pii
         WHERE category IN (
             'Id', 'SSN', 'DRIVERS', 'PASSPORT',
-            'FIRST', 'LAST', 'MAIDEN', 'COMBINED_NAME',
-            'ADDRESS', 'BIRTHPLACE', 'ZIP'
+            'FIRST_LAST', 'COMBINED_NAME', 'ADDRESS'
         )
           AND LENGTH(val) >= 4
         """
@@ -439,19 +457,14 @@ def run_report_pii_scan(
 
     hits_by_cat: dict[str, int] = {}
     for category, val in pii_rows:
-        if category in full_report_cats:
-            target_text, target_lower = report_text, report_lower
-        else:
-            if not data_text:
-                continue
-            target_text, target_lower = data_text, data_lower
-
+        if _is_purely_numeric(val):
+            continue
         val_lower = val.lower()
         words = re.findall(r"\w+", val_lower)
-        if words and not all(w in target_lower for w in words):
+        if words and not all(w in report_lower for w in words):
             continue
         pattern = re.compile(rf"(?<!\w){re.escape(val)}(?!\w)", re.IGNORECASE)
-        matches = len(pattern.findall(target_text))
+        matches = len(pattern.findall(report_text))
         if matches > 0:
             hits_by_cat[category] = hits_by_cat.get(category, 0) + matches
 
@@ -467,7 +480,7 @@ def collect_binary_scan_samples(
     con: duckdb.DuckDBPyConnection,
     per_category_limit: int = 50,
 ) -> list[tuple[str, bytes]]:
-    """Collect up to per_category_limit distinct raw PII byte patterns (len >= 6) per category."""
+    """Collect up to per_category_limit distinct non-numeric raw PII byte patterns (len >= 6) per category."""
     rows = con.execute(
         """
         WITH distinct_pii AS (
@@ -475,6 +488,7 @@ def collect_binary_scan_samples(
             FROM _s5_raw_pii
             WHERE category IN ('Id', 'SSN', 'DRIVERS', 'PASSPORT', 'ADDRESS')
               AND LENGTH(val) >= 6
+              AND NOT regexp_full_match(TRIM(val), '^[+-]?[0-9]+(\\.[0-9]+)?$')
         ),
         ranked AS (
             SELECT
@@ -499,8 +513,13 @@ def run_binary_byte_scan(
     chunk_size: int = 4 * 1024 * 1024,
     overlap: int = 256,
 ) -> int:
-    """Stream-read clean.duckdb.tmp in 4MB chunks and count any raw UTF-8 PII byte matches."""
-    if not samples:
+    """Stream-read clean.duckdb.tmp in 4MB chunks and count non-numeric raw UTF-8 PII byte matches."""
+    filtered_samples = [
+        (cat, needle)
+        for cat, needle in samples
+        if not _is_purely_numeric(needle.decode("utf-8", errors="ignore"))
+    ]
+    if not filtered_samples:
         return 0
 
     hits_by_cat: dict[str, int] = {}
@@ -511,7 +530,7 @@ def run_binary_byte_scan(
             if not chunk:
                 break
             window = tail + chunk
-            for cat, needle in samples:
+            for cat, needle in filtered_samples:
                 if needle in window:
                     hits_by_cat[cat] = hits_by_cat.get(cat, 0) + 1
             tail = window[-overlap:] if len(window) >= overlap else window
