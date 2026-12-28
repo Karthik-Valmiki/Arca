@@ -56,7 +56,8 @@ uv sync --frozen
 
 Point `clinical run` at a directory containing `patients.csv`, `conditions.csv`, `medications.csv`, and `observations.csv` (for example, `test_data/`):
 
-<img width="1677" height="916" alt="Screenshot 2026-12-28 122046" src="https://github.com/user-attachments/assets/df0dc2ef-fca5-4f84-9b50-b18dca1fe261" />
+<img width="1677" height="916" alt="Screenshot 2026-12-28 122046" src="https://github.com/user-attachments/assets/39bd98ff-d352-42d0-a82e-02d8c99aecf9" />
+
 
 ```bash
 uv run clinical run --data test_data
