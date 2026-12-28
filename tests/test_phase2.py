@@ -351,10 +351,12 @@ def test_unit_normalization_u1_through_u5(tmp_path: Path) -> None:
     )
     summary = run_phase1(data_dir=data_dir, out_dir=out_dir, as_of_date=AS_OF)
     assert summary.all_accounting_ok
-    assert summary.globulin_stats.before_min == pytest.approx(2.5)
-    assert summary.globulin_stats.before_max == pytest.approx(28.0)
-    assert summary.globulin_stats.after_min == pytest.approx(2.5)
-    assert summary.globulin_stats.after_max == pytest.approx(2.8)
+    assert not hasattr(summary.globulin_stats, "before_min")
+    assert not hasattr(summary.globulin_stats, "before_max")
+    assert not hasattr(summary.globulin_stats, "after_min")
+    assert not hasattr(summary.globulin_stats, "after_max")
+    assert summary.globulin_stats.before_count == 3
+    assert summary.globulin_stats.after_count == 2
     assert summary.globulin_stats.after_unit == "g/dL"
 
     con = duckdb.connect(str(out_dir / "staging.duckdb"), read_only=True)

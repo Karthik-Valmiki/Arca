@@ -1398,6 +1398,77 @@ def test_stop_free_text_reaching_clean_db(tmp_path: Path) -> None:
         con.close()
 
 
+def test_audit_counts_1_to_9_masked_and_no_globulin_min_max(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Task 6: Audit counts 1-9 masked in API, CLI, and report; Globulin min/max removed;
+    default secret at ./.arca_secret outside out_dir and gitignored."""
+    import json
+
+    monkeypatch.delenv("CLINICAL_HMAC_SECRET", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "out"
+    data_dir.mkdir()
+
+    patients = [_patient(f"P{i:03d}", birthdate="1980-01-01") for i in range(1, 13)]
+    conditions = [_condition(f"P{i:03d}", start="2020-01-01") for i in range(1, 13)]
+    # 3 invalid dates -> count=3 (must be masked as "<10")
+    for i in range(1, 4):
+        conditions.append(_condition(f"P{i:03d}", start="2025-02-30"))
+    medications = [_medication(f"P{i:03d}", start="2020-01-01T08:00:00Z") for i in range(1, 13)]
+    # 10 mmol/mol HbA1c observations -> count=10 (must stay 10) + 2 Globulin observations
+    observations = [
+        _observation(f"P{i:03d}", obs_date="2020-02-01T09:00:00Z", value="48", units="mmol/mol")
+        for i in range(1, 11)
+    ] + [
+        _observation("P001", obs_date="2020-02-02T09:00:00Z", code="10834-0", value="28", units="g/L"),
+        _observation("P002", obs_date="2020-02-02T09:00:00Z", code="10834-0", value="32", units="g/L"),
+    ]
+    _write_all(data_dir, patients, conditions, medications, observations)
+
+    res = runner.invoke(
+        cli_app,
+        ["run", "--data", str(data_dir), "--out", str(out_dir), "--as-of", "2026-12-28"],
+    )
+    assert res.exit_code == 0, res.output
+
+    # Default secret at ./.arca_secret outside output folder
+    assert (tmp_path / ".arca_secret").is_file()
+    assert not (out_dir / ".arca_secret").exists()
+    assert not (out_dir / ".hmac_secret").exists()
+
+    cli_payload = json.loads(res.output)
+    cli_audit = {
+        (r["source_file"], r["rule_code"]): r["count"]
+        for r in cli_payload["audit_summary"]
+    }
+    assert cli_audit[("conditions.csv", "V4_INVALID_DATE")] == "<10"
+    assert cli_audit[("observations.csv", "U1_HBA1C_CONVERTED")] == 10
+    assert "before_min" not in cli_payload["globulin_stats"]
+    assert "after_max" not in cli_payload["globulin_stats"]
+
+    report_text = (out_dir / "run_report.md").read_text(encoding="utf-8")
+    assert "| `conditions.csv` | `V4_INVALID_DATE` | `QUARANTINE` | <10 |" in report_text
+    assert "| `observations.csv` | `U1_HBA1C_CONVERTED` | `NORMALIZED` | 10 |" in report_text
+    assert "Min Value" not in report_text
+    assert "Max Value" not in report_text
+
+    with TestClient(create_app(out_dir / "clean.duckdb")) as client:
+        api_audit = client.get("/audit/summary").json()
+        by_rule = {
+            (r["source_file"], r["rule_code"]): r["count"]
+            for r in api_audit["summary"]
+        }
+        assert by_rule[("conditions.csv", "V4_INVALID_DATE")] == "<10"
+        assert by_rule[("observations.csv", "U1_HBA1C_CONVERTED")] == 10
+
+    repo_root = Path(__file__).resolve().parent.parent
+    gitignore_lines = (repo_root / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert ".arca_secret" in [line.strip() for line in gitignore_lines]
+
+
 
 
 

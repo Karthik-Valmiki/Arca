@@ -10,6 +10,7 @@ clean.duckdb.tmp*
 *.secret
 *.key
 .hmac_secret
+.arca_secret
 
 .venv/
 __pycache__/

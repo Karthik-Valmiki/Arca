@@ -318,13 +318,13 @@ class AuditSummaryRow(StrictBaseModel):
     source_file: str
     rule_code: str
     action: str
-    count: int
+    count: int | str
 
 
 class AuditSummaryResponse(StrictBaseModel):
     """Summary of dataset quality checks."""
 
-    total_audit_rows: int
+    total_audit_rows: int | str
     run_metadata: dict[str, str]
     summary: list[AuditSummaryRow]
 

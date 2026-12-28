@@ -14,7 +14,7 @@ import duckdb
 from clinical.config import (
     CLEAN_DB_TMP_FILENAME,
     CONDITIONS_SPEC,
-    HMAC_SECRET_FILENAME,
+    DEFAULT_SECRET_PATH,
     MEDICATIONS_SPEC,
     OBSERVATIONS_SPEC,
     PATIENTS_SPEC,
@@ -54,17 +54,17 @@ def resolve_hmac_secret(
             raise PrivacyError(f"Secret file is empty: {secret_file}")
         return file_val.encode("utf-8"), "flag_file"
 
-    out_secret_path = out_dir / HMAC_SECRET_FILENAME
-    if out_secret_path.is_file():
-        existing_val = out_secret_path.read_text(encoding="utf-8").strip()
+    default_secret_path = DEFAULT_SECRET_PATH
+    if default_secret_path.is_file():
+        existing_val = default_secret_path.read_text(encoding="utf-8").strip()
         if existing_val:
-            return existing_val.encode("utf-8"), "out_file_reused"
+            return existing_val.encode("utf-8"), "default_file_reused"
 
     generated = secrets.token_hex(32)
-    out_secret_path.write_text(generated, encoding="utf-8")
+    default_secret_path.write_text(generated, encoding="utf-8")
     if os.name != "nt":
-        os.chmod(out_secret_path, 0o600)
-    return generated.encode("utf-8"), "out_file_generated"
+        os.chmod(default_secret_path, 0o600)
+    return generated.encode("utf-8"), "default_file_generated"
 
 
 def compute_hmac_token(secret: bytes, domain: str, value: str) -> str:

@@ -51,10 +51,10 @@ _RULE_DESCRIPTIONS: dict[str, str] = {
 }
 
 
-def _fmt_num(value: float | None) -> str:
-    if value is None:
-        return "N/A"
-    return f"{value:.4g}"
+def _fmt_audit_count(value: int) -> str:
+    if 0 < value < SUPPRESSION_THRESHOLD:
+        return f"<{SUPPRESSION_THRESHOLD}"
+    return f"{value:,}"
 
 
 def _fmt_cohort_count(value: int) -> str:
@@ -109,7 +109,7 @@ def render_run_report(summary: RunSummary) -> str:
         for item in summary.audit_summary:
             desc = _RULE_DESCRIPTIONS.get(item.rule_code, "Audit rule event.")
             lines.append(
-                f"| `{item.source_file}` | `{item.rule_code}` | `{item.action}` | {item.count:,} | {desc} |"
+                f"| `{item.source_file}` | `{item.rule_code}` | `{item.action}` | {_fmt_audit_count(item.count)} | {desc} |"
             )
     else:
         lines.append("| - | - | - | 0 | No audit entries recorded. |")
@@ -154,9 +154,7 @@ def render_run_report(summary: RunSummary) -> str:
             "",
             "| Metric | Before (`post-N2`) | After (`norm_observations`) |",
             "|---|---:|---:|",
-            f"| Globulin (`10834-0`) Row Count | {g.before_count:,} | {g.after_count:,} |",
-            f"| Globulin (`10834-0`) Min Value | {_fmt_num(g.before_min)} | {_fmt_num(g.after_min)} (`{g.after_unit or 'N/A'}`) |",
-            f"| Globulin (`10834-0`) Max Value | {_fmt_num(g.before_max)} | {_fmt_num(g.after_max)} (`{g.after_unit or 'N/A'}`) |",
+            f"| Globulin (`10834-0`) Row Count | {g.before_count:,} | {g.after_count:,} (`{g.after_unit or 'N/A'}`) |",
             "",
             "> **Globulin (`10834-0`) `U3` Scale Note**: Canonical unit is `g/dL`. Source `g/L` "
             "values `< 10` are relabeled 1:1 to `g/dL` (`U3_GLOBULIN_RELABELED`), and `g/L` values "

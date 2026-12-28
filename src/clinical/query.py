@@ -406,7 +406,7 @@ def fetch_health_status(cursor: duckdb.DuckDBPyConnection) -> tuple[bool, bool |
 
 
 def fetch_audit_summary(cursor: duckdb.DuckDBPyConnection) -> AuditSummaryResponse:
-    """Return grouped audit counts and run_metadata (never row numbers or audit_id)."""
+    """Return grouped audit counts (masking 1-9) and run_metadata (never row numbers or audit_id)."""
     meta = fetch_run_metadata(cursor)
     rows = cursor.execute(
         """
@@ -416,18 +416,27 @@ def fetch_audit_summary(cursor: duckdb.DuckDBPyConnection) -> AuditSummaryRespon
         ORDER BY source_file, rule_code, action
         """
     ).fetchall()
+    masked_label = f"<{SUPPRESSION_THRESHOLD}"
+    raw_counts = [int(r[3]) for r in rows]
     summary = [
         AuditSummaryRow(
             source_file=str(r[0]),
             rule_code=str(r[1]),
             action=str(r[2]),
-            count=int(r[3]),
+            count=(masked_label if 0 < int(r[3]) < SUPPRESSION_THRESHOLD else int(r[3])),
         )
         for r in rows
     ]
-    total = sum(item.count for item in summary)
+    total = sum(raw_counts)
+    masked_sum = sum(c for c in raw_counts if 0 < c < SUPPRESSION_THRESHOLD)
+    if 0 < total < SUPPRESSION_THRESHOLD:
+        total_out: int | str = masked_label
+    elif 0 < masked_sum < SUPPRESSION_THRESHOLD:
+        total_out = "Withheld"
+    else:
+        total_out = total
     return AuditSummaryResponse(
-        total_audit_rows=total,
+        total_audit_rows=total_out,
         run_metadata=meta,
         summary=summary,
     )

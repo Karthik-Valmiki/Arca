@@ -76,13 +76,9 @@ class DrugSummary:
 
 @dataclass(frozen=True)
 class GlobulinStats:
-    """Before/after numeric value range for LOINC 10834-0 (Globulin)."""
+    """Before/after row counts for LOINC 10834-0 (Globulin)."""
 
-    before_min: float | None
-    before_max: float | None
     before_count: int
-    after_min: float | None
-    after_max: float | None
     after_unit: str | None
     after_count: int
 
@@ -422,17 +418,14 @@ def _normalize_observations(
         con, post_n2, OBSERVATIONS_SPEC, ("PATIENT", "DATE", "CODE", "VALUE", "UNITS")
     )
 
-    glob_before_min, glob_before_max, glob_before_cnt = con.execute(
+    glob_before_cnt = con.execute(
         f"""
-        SELECT
-            MIN(TRY_CAST("VALUE" AS DOUBLE)),
-            MAX(TRY_CAST("VALUE" AS DOUBLE)),
-            COUNT(*)
+        SELECT COUNT(*)
         FROM {post_n2}
         WHERE TRIM("CODE") = '10834-0'
           AND COALESCE(LOWER(TRIM("TYPE")) = 'numeric', FALSE)
         """
-    ).fetchone()
+    ).fetchone()[0]
 
     # Compute U5 modal unit per unknown numeric code post-N2.
     con.execute(
@@ -626,11 +619,9 @@ def _normalize_observations(
         """
     ).fetchone()
 
-    glob_after_min, glob_after_max, glob_after_unit, glob_after_cnt = con.execute(
+    glob_after_unit, glob_after_cnt = con.execute(
         f"""
         SELECT
-            MIN(canonical_value),
-            MAX(canonical_value),
             MIN(canonical_unit),
             COUNT(*)
         FROM {OBSERVATIONS_SPEC.norm_table}
@@ -650,11 +641,7 @@ def _normalize_observations(
             norm_rows=int(norm_rows),
         ),
         GlobulinStats(
-            before_min=float(glob_before_min) if glob_before_min is not None else None,
-            before_max=float(glob_before_max) if glob_before_max is not None else None,
             before_count=int(glob_before_cnt),
-            after_min=float(glob_after_min) if glob_after_min is not None else None,
-            after_max=float(glob_after_max) if glob_after_max is not None else None,
             after_unit=glob_after_unit,
             after_count=int(glob_after_cnt),
         ),

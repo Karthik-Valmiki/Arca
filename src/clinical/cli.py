@@ -47,7 +47,7 @@ def _parse_as_of(as_of: Optional[str]) -> date:
 
 
 def _mask_funnel_for_output(payload: dict[str, object]) -> dict[str, object]:
-    """Mask cohort counts < SUPPRESSION_THRESHOLD and 1-9 V7 diffs in CLI JSON output."""
+    """Mask cohort counts < 10, 1-9 V7 diffs, and 1-9 audit counts in CLI JSON output."""
     masked_label = f"<{SUPPRESSION_THRESHOLD}"
     cf_raw = payload.get("cohort_funnel")
     for key in ("cohort_funnel", "clean_cohort_funnel", "v7_sensitivity"):
@@ -65,6 +65,14 @@ def _mask_funnel_for_output(payload: dict[str, object]) -> dict[str, object]:
                 section[step_key] = "Withheld"
             elif isinstance(val, int) and val < SUPPRESSION_THRESHOLD:
                 section[step_key] = masked_label
+
+    audit_list = payload.get("audit_summary")
+    if isinstance(audit_list, list):
+        for item in audit_list:
+            if isinstance(item, dict):
+                cnt = item.get("count")
+                if isinstance(cnt, int) and 0 < cnt < SUPPRESSION_THRESHOLD:
+                    item["count"] = masked_label
     return payload
 
 
@@ -88,7 +96,7 @@ def run(
     secret_file: Optional[Path] = typer.Option(
         None,
         "--secret-file",
-        help="Optional path to a file containing the de-identification secret.",
+        help="Optional path to a file containing the de-identification secret (defaults to ./.arca_secret).",
     ),
     shift_dates: bool = typer.Option(
         True,

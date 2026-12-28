@@ -437,6 +437,7 @@ def test_s5_failure_rollback_and_windows_lock_handling(
 def test_secret_env_and_auto_generate_reuse(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.chdir(tmp_path)
     data_dir = tmp_path / "data"
     out_dir = tmp_path / "out"
     data_dir.mkdir()
@@ -459,19 +460,21 @@ def test_secret_env_and_auto_generate_reuse(
     assert payload_env["secret_source"] == "env"
     assert "env-secret-value-123" not in res_env.stdout
 
-    # Without env or --secret-file: generates .hmac_secret then reuses it
+    # Without env or --secret-file: generates ./.arca_secret outside out_dir then reuses it
     monkeypatch.delenv("CLINICAL_HMAC_SECRET", raising=False)
     res_gen = runner.invoke(
         app,
         ["run", "--data", str(data_dir), "--out", str(out_dir), "--as-of", "2026-12-28"],
     )
     assert res_gen.exit_code == 0, res_gen.output
-    assert json.loads(res_gen.stdout)["secret_source"] == "out_file_generated"
-    assert (out_dir / ".hmac_secret").is_file()
+    assert json.loads(res_gen.stdout)["secret_source"] == "default_file_generated"
+    assert (tmp_path / ".arca_secret").is_file()
+    assert not (out_dir / ".arca_secret").exists()
+    assert not (out_dir / ".hmac_secret").exists()
 
     res_reuse = runner.invoke(
         app,
         ["run", "--data", str(data_dir), "--out", str(out_dir), "--as-of", "2026-12-28"],
     )
     assert res_reuse.exit_code == 0, res_reuse.output
-    assert json.loads(res_reuse.stdout)["secret_source"] == "out_file_reused"
+    assert json.loads(res_reuse.stdout)["secret_source"] == "default_file_reused"
