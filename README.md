@@ -39,9 +39,15 @@ uv sync --frozen
 
 Prepare a clinical dataset from any directory containing the four required CSV files:
 
+
+<img width="1677" height="916" alt="Screenshot 2026-12-28 122046" src="https://github.com/user-attachments/assets/df0dc2ef-fca5-406c-9b50-b18dca1fe261" />
+
+
 ```bash
 uv run clinical run --data <data-dir>
 ```
+<img width="1537" height="1080" alt="Screenshot 2026-12-28 122608" src="https://github.com/user-attachments/assets/f3698bde-3e80-4776-9725-4645819c8c25" />
+
 
 Start the read-only query server (on Windows, stop the server before re-running `clinical run`):
 
